@@ -8,6 +8,7 @@ import { puede } from "../permisos.js";
 import { cuilValido, dominioValido, normalizarDominio } from "../validadores.js";
 import { abrirDrawer, cerrarDrawer } from "../ui/drawer.js";
 import { confirmar } from "../ui/modal.js";
+import { abrirCargaMasiva } from "./masiva.js";
 
 const PAGINA = 25;
 const ui = { tipo: null, org: "", estado: "", archivadas: false, pagina: 0, orden: { key: "estado", dir: 1 } };
@@ -50,6 +51,7 @@ export function renderEntidades(cont, tipo) {
     <div class="card-head wrap"><div><h2>${ui.archivadas ? `${T.plural} archivados` : T.plural}</h2>
       <p class="muted">${lista.length} registro(s)${ui.archivadas ? " · recuperables por un administrador" : ""}</p></div>
       <div class="acciones">${hayAdminArchivo ? `<button class="btn" id="e-arch" aria-pressed="${ui.archivadas}">${ico(ui.archivadas ? "eye" : "archive")}${ui.archivadas ? "Ver activos" : "Ver archivados"}</button>` : ""}
+      ${tipo !== "proveedor" && puede(rol, "cargaMasiva") && !ui.archivadas ? `<button class="btn" id="e-masiva">${ico("list-checks")}Carga masiva</button>` : ""}
       ${puede(rol, "agregarEntidad") && !ui.archivadas ? `<button class="btn primary" id="e-nuevo">${ico("plus")}Agregar ${T.singular.toLowerCase()}</button>` : ""}</div></div>
     <div class="filtros-form">
       <select id="e-org" aria-label="Organización"><option value="">Todas las organizaciones</option>${orgsActivas().map((o) => `<option value="${o.id}"${ui.org === o.id ? " selected" : ""}>${esc(o.nombre)}</option>`).join("")}</select>
@@ -72,6 +74,7 @@ export function renderEntidades(cont, tipo) {
   cont.querySelector("#e-next").onclick = () => { ui.pagina++; redo(); };
   cont.querySelector("#e-arch")?.addEventListener("click", () => { ui.archivadas = !ui.archivadas; ui.pagina = 0; redo(); });
   cont.querySelector("#e-nuevo")?.addEventListener("click", () => abrirFicha(tipo, null));
+  cont.querySelector("#e-masiva")?.addEventListener("click", () => abrirCargaMasiva(tipo, ui.org));
   cont.querySelectorAll("th[data-k]").forEach((th) => th.onclick = () => { ui.orden = { key: th.dataset.k, dir: ui.orden.key === th.dataset.k ? -ui.orden.dir : 1 }; redo(); });
   cont.querySelectorAll("tr[data-id]").forEach((tr) => tr.onclick = () => abrirFicha(tipo, st.datos.entidades.find((e) => e.id === tr.dataset.id)));
 }

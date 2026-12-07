@@ -65,13 +65,27 @@ export function renderImportar(cont) {
   });
 }
 
+const fmtIso = (iso) => iso ? iso.split("-").reverse().join("/") : "sin fecha";
+const TXT_CAMBIO = {
+  fecha: (c) => `${fmtIso(c.antes)} → ${fmtIso(c.despues)}`,
+  marca: (c) => `${c.antes} → ${c.despues}`,
+  nuevo: (c) => `documento nuevo (${fmtIso(c.despues)})`,
+  quitado: () => "el Excel ya no lo trae",
+};
+/** Lista desplegable de diferencias documento por documento (antes → después). */
+function detalleCambios(cambios) {
+  if (!cambios.length) return '<p class="muted imp-warn">Las fechas cargadas coinciden con las del Excel: no hay diferencias en documentos.</p>';
+  const filas = cambios.slice(0, 200).map((c) => `<div class="aviso"><b>${esc(c.entidad)}</b> · ${esc(c.documento)}: ${esc(TXT_CAMBIO[c.tipo](c))}</div>`).join("");
+  return `<details class="imp-avisos"><summary>${cambios.length} diferencia(s) en documentos</summary>${filas}${cambios.length > 200 ? `<div class="aviso muted">… y ${cambios.length - 200} más</div>` : ""}</details>`;
+}
+
 function cardArchivo(a) {
   if (a.estado === "leyendo") return `<div class="imp-card" data-id="${a.id}"><div class="imp-top"><span class="dot load"></span><div class="info"><b>${esc(a.nombre)}</b><small class="muted">Procesando… puede tardar unos segundos</small></div></div></div>`;
   if (a.estado === "error") return `<div class="imp-card" data-id="${a.id}"><div class="imp-top"><span class="dot bad"></span><div class="info"><b>${esc(a.nombre)}</b><small class="err">No se pudo leer: ${esc(a.error)}</small></div><button class="btn sm" data-quitar>Quitar</button></div></div>`;
   if (a.estado === "hecho") {
     const r = a.resumen;
     return `<div class="imp-card hecho" data-id="${a.id}"><div class="imp-top"><span class="dot"></span><div class="info"><b>${esc(a.nombre)}</b>
-      <small class="muted">Importado en ${esc(orgNombre(a.orgId))}: ${r.nuevas} nuevas · ${r.actualizadas} actualizadas · ${r.restauradas} restauradas · ${r.archivadas} archivadas</small></div><button class="btn sm" data-quitar>Quitar</button></div></div>`;
+      <small class="muted">Importado en ${esc(orgNombre(a.orgId))}: ${r.nuevas} nuevas · ${r.actualizadas} actualizadas · ${r.restauradas} restauradas · ${r.archivadas} archivadas · ${r.fechas} fechas modificadas en ${r.conCambios} entidades (${r.sinCambios} sin cambios)</small></div><button class="btn sm" data-quitar>Quitar</button></div></div>`;
   }
   const d = calcDiff(a), orgs = orgsActivas(), sug = nombreEmpresa(a.nombre);
   const tiposTxt = a.tipos.map((t) => TIPOS[t].plural).join(", ") || "ninguno";
@@ -83,6 +97,9 @@ function cardArchivo(a) {
     ${d ? `<div class="imp-stats"><div><b>${d.nuevas}</b><span>Nuevas</span></div><div><b>${d.actualizadas}</b><span>Se actualizan</span></div><div><b>${d.restauradas}</b><span>Se restauran</span></div>
       <div class="${d.archivadas ? "warn" : ""}"><b>${d.archivadas}</b><span>Se archivan (no vienen en el archivo)</span></div>
       <div class="${d.ediciones.length ? "warn" : ""}"><b>${d.ediciones.length}</b><span>Ediciones manuales que se pisan</span></div></div>
+      <div class="imp-stats"><div><b>${d.cambios.filter((c) => c.tipo === "fecha").length}</b><span>Fechas que cambian</span></div>
+      <div><b>${d.conCambios}</b><span>Entidades con cambios</span></div><div><b>${d.sinCambios}</b><span>Entidades sin cambios</span></div></div>
+      ${detalleCambios(d.cambios)}
       ${d.ediciones.length ? `<p class="imp-warn">${ico("circle-alert", "sm")}Editadas a mano desde la última importación: ${esc(d.ediciones.slice(0, 6).join(", "))}${d.ediciones.length > 6 ? ` y ${d.ediciones.length - 6} más` : ""}.</p>` : ""}
       <div class="imp-acc"><button class="btn primary" data-importar>${ico("upload", "sm")}Importar en ${esc(orgNombre(a.orgId))}</button></div>`
       : '<p class="muted imp-warn">Elegí la organización para ver el resumen de cambios.</p>'}
@@ -97,14 +114,15 @@ async function crearOrgDesde(a, redo) {
 }
 
 async function confirmarImportacion(a, btn, redo) {
-  const d = calcDiff(a);
+  const d = calcDiff(a), nFechas = d.cambios.filter((c) => c.tipo === "fecha").length;
   const aviso = d.ediciones.length ? `<p class="imp-warn">${ico("circle-alert", "sm")}<b>${d.ediciones.length}</b> entidad(es) fueron editadas a mano después de la última importación y esos cambios <b>se perderán</b>.</p>` : "";
   const ok = await confirmar("Confirmar importación", `<p>Se reemplazarán los datos de <b>${esc(orgNombre(a.orgId))}</b> (${esc(a.tipos.map((t) => TIPOS[t].plural).join(", "))}) con el contenido de <b>${esc(a.nombre)}</b>:</p>
-    <ul><li>${d.nuevas} nuevas · ${d.actualizadas} actualizadas · ${d.restauradas} restauradas</li><li>${d.archivadas} se archivan (recuperables)</li></ul>${aviso}`, "Importar");
+    <ul><li>${d.nuevas} nuevas · ${d.actualizadas} actualizadas · ${d.restauradas} restauradas</li><li>${d.archivadas} se archivan (recuperables)</li>
+    <li>${nFechas} fecha(s) cambian en ${d.conCambios} entidad(es); ${d.sinCambios} no tienen cambios</li></ul>${aviso}`, "Importar");
   if (!ok) return;
   await conBoton(btn, async () => {
     const r = await st.backend.importar(a.orgId, a.entidades, a.nombre, a.tipos);
-    Object.assign(a, { estado: "hecho", resumen: r });
+    Object.assign(a, { estado: "hecho", resumen: { ...r, fechas: nFechas, conCambios: d.conCambios, sinCambios: d.sinCambios } });
     await st.recargar(); redo(); toast(`Importación lista: ${r.nuevas} nuevas, ${r.actualizadas} actualizadas, ${r.archivadas} archivadas`);
   });
 }

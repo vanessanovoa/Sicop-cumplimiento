@@ -44,6 +44,24 @@ export function crearBackendMemoria(sem = {}) {
         documentos: aDocs(ent.documentos || [], e.id), actualizada_en: ahora(), actualizada_por: perfil.user_id });
       return e.id;
     },
+    async cargaMasiva({ orgId, entidadIds, documento, requerido, vencimiento, presentado, no_aplica }) {
+      if (!puede(rol(), "cargaMasiva")) denegar();
+      const nombre = (documento || "").trim();
+      if (!nombre) throw new ErrorBackend("Falta el nombre del documento");
+      if (!vencimiento && !presentado && !no_aplica) throw new ErrorBackend("Indicá una fecha o una marca");
+      if (!entidadIds?.length) throw new ErrorBackend("No elegiste ninguna entidad");
+      const ents = [...new Set(entidadIds)].map(entidad);
+      if (ents.some((e) => !e || e.archivada_en || e.org_id !== orgId || e.tipo === "proveedor"))
+        throw new ErrorBackend("Alguna entidad no existe, está archivada o no pertenece a la organización");
+      const t = ahora();
+      for (const e of ents) {
+        const d = e.documentos.find((x) => x.nombre === nombre);
+        const nuevo = { requerido: requerido ?? true, vencimiento: vencimiento || null, presentado: !!presentado, no_aplica: !!no_aplica };
+        if (d) Object.assign(d, nuevo); else e.documentos.push(...aDocs([{ nombre, ...nuevo }], e.id));
+        e.actualizada_en = t; e.actualizada_por = perfil.user_id;
+      }
+      return ents.length;
+    },
     async archivar(id, archivar) {
       if (!puede(rol(), "archivarEntidad")) denegar();
       const e = entidad(id); e.archivada_en = archivar ? ahora() : null; e.archivada_por = archivar ? perfil.user_id : null; e.actualizada_en = ahora();

@@ -182,3 +182,46 @@ test("parámetros: valida el umbral y guarda", async () => {
   poner(q("#a-umbral", cont), "30"); q("#a-guardar", cont).click(); await espera(20);
   assert.equal(be._bd.settings.umbral_por_vencer, 30);
 });
+
+test("carga masiva de vehículos: elegir empresa, marcar dominios y cargar la cuota a todos juntos", async () => {
+  const ents = ["e1", "e2", "e3"].map((id) => entidad(id, { tipo: "vehiculo", identificador: `AB123C${id.slice(1)}` }));
+  const { cont, ent } = await montar("trabajador", ents);
+  renderEntidades(cont, "vehiculo");
+  q("#e-masiva", cont).click();
+  assert.equal($$(".drawer-body input[data-id]").length, 3);
+  $$(".drawer-body input[data-id]").slice(0, 2).forEach((c) => { c.checked = true; c.dispatchEvent(new w.Event("change", { bubbles: true })); });
+  poner(q("#m-fecha"), "2031-05-01");
+  q("#m-cargar").click(); await espera(20);
+  await okModal(); await espera(20);
+  const cuota = (id) => ent(id).documentos.find((d) => d.nombre === "Cuota");
+  assert.equal(cuota("e1").vencimiento, "2031-05-01");
+  assert.equal(cuota("e2").vencimiento, "2031-05-01");
+  assert.equal(cuota("e3"), undefined);                       // el no marcado no se toca
+  assert.match(toasts().join(" "), /2 vehículos/);
+});
+
+test("carga masiva de empleados: el buscador acota y 'marcar todos' solo marca los visibles", async () => {
+  const ents = [entidad("e1", { etiqueta: "Ana Pérez" }), entidad("e2", { etiqueta: "Beto Gómez" }), entidad("e3", { etiqueta: "Ana Ruiz" })];
+  const { cont, ent } = await montar("trabajador", ents);
+  renderEntidades(cont, "empleado");
+  q("#e-masiva", cont).click();
+  poner(q("#m-req"), "Entrega EPP"); q("#m-req").dispatchEvent(new w.Event("change", { bubbles: true }));
+  poner(q("#m-buscar"), "ana");
+  assert.equal($$(".drawer-body input[data-id]").length, 2);
+  q("#m-todos").click();
+  poner(q("#m-fecha"), "2031-06-01");
+  q("#m-cargar").click(); await espera(20);
+  await okModal(); await espera(20);
+  const epp = (id) => ent(id).documentos.find((d) => d.nombre === "Entrega EPP");
+  assert.equal(epp("e1").vencimiento, "2031-06-01");
+  assert.equal(epp("e3").vencimiento, "2031-06-01");
+  assert.equal(epp("e2"), undefined);                         // Beto no estaba en la búsqueda
+});
+
+test("carga masiva: el revisor no ve el botón y el servidor la rechaza", async () => {
+  const ents = [entidad("e1", { tipo: "vehiculo", identificador: "AB123CD" })];
+  const { cont, be } = await montar("revisor", ents);
+  renderEntidades(cont, "vehiculo");
+  assert.equal(q("#e-masiva", cont), null);
+  await assert.rejects(be.cargaMasiva({ orgId: "o1", entidadIds: ["e1"], documento: "Cuota", vencimiento: "2031-05-01" }), /permiso/);
+});

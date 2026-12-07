@@ -122,7 +122,7 @@ Principios de diseño:
 
 ## 5. Base de datos (Supabase / Postgres)
 
-Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
+Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql`, `004_carga_masiva.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
 
 ### 5.1 Tablas (`001_schema.sql`)
 | Tabla | Columnas clave | Notas |
@@ -161,6 +161,7 @@ Nota: un texto inválido se pierde al importar (se convierte en `null`); el avis
 |---|:-:|:-:|:-:|
 | Ver panel, listas, descargar PDF | ✔ | ✔ | ✔ |
 | Editar y agregar entidades | ✔ | ✔ | — |
+| Carga masiva de un requisito | ✔ | ✔ | — |
 | Archivar / restaurar / eliminar definitivamente | ✔ | — | — |
 | Importar Excel | ✔ | — | — |
 | Organizaciones, parámetros, usuarios | ✔ | — | — |
@@ -187,6 +188,7 @@ La misma matriz está en `docs/js/permisos.js` (`puede(rol, accion)`) y se prueb
   Si algo falla a mitad, **no queda nada a medias** (test de atomicidad).
 - **`guardar_entidad(p_id, p_org, p_esperada, p_ent jsonb)`** (admin/trabajador): alta (`p_id` null) o edición con **control optimista**: si `actualizada_en ≠ p_esperada` lanza `CONFLICTO` (SQLSTATE 40001). Reemplaza el conjunto de documentos. No edita archivadas.
 - **`archivar_entidad(p_id, p_archivar)`** (solo admin).
+- **`carga_masiva_documento(p_org, p_entidades uuid[], p_documento, p_requerido, p_vencimiento, p_presentado, p_no_aplica)`** (admin/trabajador, `004_carga_masiva.sql`): aplica un documento con una fecha a varios empleados/vehículos **activos de una organización** en una transacción; crea el documento si falta, actualiza el existente (conserva `obs`), falla entero si alguna entidad no corresponde. Devuelve cuántas se tocaron.
 
 ### 6.4 Edge Function `usuarios-admin` (`supabase/functions/usuarios-admin/`)
 Necesaria porque crear/desactivar usuarios exige la `service_role`, que **jamás** va al navegador.
@@ -224,7 +226,8 @@ Módulos ES nativos (sin bundler para el sitio). Librerías vendorizadas en `doc
 | `ui/modal.js`, `ui/drawer.js` | Diálogos `<dialog>` (`modal`, `confirmar`, `aviso`) y panel lateral deslizante. |
 | `views/panel.js` | Hero de cumplimiento, KPIs por estado, gráficos (Chart.js: vencimientos por semana, estado por organización), “Requieren acción”, cumplimiento por categoría, tabla de detalle con filtros y paginación. |
 | `views/entidades.js` | Lista por tipo (filtros organización/estado, “Ver archivados” para admin, orden, paginación) y **ficha** en drawer. |
-| `views/importar.js` | Importador (ver §8.1). |
+| `views/importar.js` | Importador (ver §8.1). La vista previa compara documento por documento (`diffImportacion › cambios`: fechas que cambian, entidades con/sin cambios). |
+| `views/masiva.js` | Carga masiva (panel lateral, botón «Carga masiva» en Empleados y Vehículos): empresa + requisito + fecha + selección con buscador → `backend.cargaMasiva`. |
 | `views/admin.js` | Organizaciones, Usuarios (+ matriz de roles), Parámetros, Mi cuenta. |
 | `worker.bundle.js` | Generado (esbuild) desde `src/worker.js` + `loader.js` + `src/limpiar.js` + xlsx + fflate. **No editar a mano**; regenerar con `npm run build`. |
 
@@ -264,6 +267,9 @@ Decisión del usuario: **“el Excel pisa todo”** y **sin historia**: no hay d
 ### 8.2 Edición (admin/trabajador)
 Lista → fila → **ficha** (drawer): datos de la entidad + grilla de documentos (fecha, Pendiente, No aplica, Requerido, Observación, estado calculado **en vivo**) + agregar/quitar documentos (con `datalist` del catálogo). Guardar ⇒ `guardar_entidad`. Validaciones en cliente: nombre obligatorio, CUIL válido (módulo 11) o dominio válido, nombres de documento únicos; duplicados los rechaza el índice único (mensaje “Ya existe un registro…”). **Conflicto**: si otra persona guardó antes, se avisa, se cierra la ficha y se recarga. Revisor: ficha de solo lectura.
 
+### 8.2b Carga masiva (admin/trabajador)
+En Empleados y Vehículos, botón **Carga masiva**: elegir empresa, requisito (catálogo; p. ej. Cuota, Póliza, Capacitación, Entrega EPP) y fecha; marcar a quiénes aplica (buscador, «marcar todos los visibles») y cargar. Muestra la fecha actual de cada uno y avisa a cuántos se les reemplaza. Proveedores no aplica.
+
 ### 8.3 Archivado (admin)
 “Archivar” saca la entidad del panel, listas y PDF (recuperable). “Ver archivados” ⇒ **Restaurar** o **Eliminar definitivamente** (único borrado real, no se deshace).
 
@@ -277,7 +283,7 @@ Días de “Por vencer” (1–90), “usar fecha de hoy” o fecha de corte man
 
 ## 9. Pruebas
 
-Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **40 pruebas** (37 pasan sin Excel; las 3 que usan el Excel real se saltean si falta `SICOP_MUESTRA`), **0 fallan**.
+Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **45 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`). En Windows falla `report.test.mjs` (usa `/dev/null`); no es una regresión.
 
 | Archivo | Qué cubre |
 |---|---|
@@ -303,7 +309,7 @@ node scripts/build-icons.mjs        # regenera docs/vendor/icons.svg (lista de �
 python3 -m http.server --directory docs 8010   # servir en local (http://localhost:8010/?dev&rol=admin)
 
 # Regenerar el SQL único (tras cambiar migraciones)
-for f in 001_schema 002_rls 003_funciones; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
+for f in 001_schema 002_rls 003_funciones 004_carga_masiva; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
 
 # Edge Function (la CLI en modo agente exige --yes explícito del usuario)
 npx supabase login

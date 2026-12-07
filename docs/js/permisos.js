@@ -5,6 +5,7 @@ const MATRIZ = {
   pdf:               ["admin", "trabajador", "revisor"],
   editarEntidad:     ["admin", "trabajador"],
   agregarEntidad:    ["admin", "trabajador"],
+  cargaMasiva:       ["admin", "trabajador"],
   archivarEntidad:   ["admin"],
   verArchivadas:     ["admin"],
   eliminarEntidad:   ["admin"],

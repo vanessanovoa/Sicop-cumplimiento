@@ -2,7 +2,7 @@
 import fs from "node:fs";
 const usados = ["layout-dashboard","users","truck","building-2","settings","log-out","search","bell","upload","download","file-text",
   "calendar","triangle-alert","clock","circle-check","hourglass","chevron-down","chevron-right","plus","x","funnel","refresh-cw",
-  "trash-2","folder","link","shield-check","database","history","user-cog","panel-left","file-spreadsheet","circle-alert","sliders-horizontal","inbox","pencil","archive","archive-restore","key-round","user-plus","eye","lock","lock-keyed","square-pen","building","ban","check","info"];
+  "trash-2","folder","link","shield-check","database","history","user-cog","panel-left","file-spreadsheet","circle-alert","sliders-horizontal","inbox","pencil","archive","archive-restore","key-round","user-plus","eye","lock","lock-keyed","square-pen","building","ban","check","info","list-checks"];
 const out = ['<svg xmlns="http://www.w3.org/2000/svg" style="display:none">'];
 for (const n of usados) {
   const f = `node_modules/lucide-static/icons/${n}.svg`;

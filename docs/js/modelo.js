@@ -61,6 +61,24 @@ export function filasAEntidades(filas) {
   return { entidades: [...mapa.values()], avisos: [...new Set(avisos)] };
 }
 
+/** Diferencias entre los documentos cargados de `e` y los que trae el Excel para `n` (misma entidad). */
+function cambiosDocumentos(e, n) {
+  const out = [], base = { entidad: e.etiqueta, tipoEntidad: e.tipo };
+  const previos = new Map((e.documentos || []).map((d) => [d.nombre, d]));
+  const trae = new Set();
+  for (const d of n.documentos || []) {
+    trae.add(d.nombre);
+    const p = previos.get(d.nombre);
+    if (!p) { out.push({ ...base, documento: d.nombre, tipo: "nuevo", antes: null, despues: d.vencimiento || null }); continue; }
+    const a = p.vencimiento || null, b = d.vencimiento || null;
+    if (a !== b) out.push({ ...base, documento: d.nombre, tipo: "fecha", antes: a, despues: b });
+    const marca = (x) => `${x.presentado ? "Pendiente" : ""}${x.no_aplica ? " No aplica" : ""}`.trim();
+    if (marca(p) !== marca(d)) out.push({ ...base, documento: d.nombre, tipo: "marca", antes: marca(p) || "—", despues: marca(d) || "—" });
+  }
+  for (const p of previos.values()) if (!trae.has(p.nombre)) out.push({ ...base, documento: p.nombre, tipo: "quitado", antes: p.vencimiento || null, despues: null });
+  return out;
+}
+
 /**
  * Vista previa de importar `nuevas` sobre `existentes` (entidades de UNA organización, activas y archivadas).
  * Solo se pisan los tipos presentes en el archivo. `ultima` = ISO de la última importación de esa organización (o null).
@@ -69,14 +87,22 @@ export function diffImportacion(nuevas, existentes, ultima) {
   const tipos = [...new Set(nuevas.map((e) => e.tipo))];
   const porClave = new Map(existentes.map((e) => [`${e.tipo}|${e.identificador}`, e]));
   const vistas = new Set();
-  const r = { tipos, nuevas: 0, actualizadas: 0, restauradas: 0, archivadas: 0, ediciones: [], total: nuevas.length };
+  // cambios: diferencias documento por documento en las entidades que ya existen (activas).
+  // Cada una: {entidad, documento, tipo: "fecha"|"marca"|"nuevo"|"quitado", antes, despues}
+  const r = { tipos, nuevas: 0, actualizadas: 0, restauradas: 0, archivadas: 0, ediciones: [], total: nuevas.length,
+    cambios: [], conCambios: 0, sinCambios: 0 };
   const editada = (e) => !ultima || new Date(e.actualizada_en) > new Date(ultima);
   for (const n of nuevas) {
     const k = `${n.tipo}|${n.identificador}`, e = porClave.get(k);
     vistas.add(k);
     if (!e) r.nuevas++;
     else if (e.archivada_en) r.restauradas++;
-    else { r.actualizadas++; if (editada(e)) r.ediciones.push(e.etiqueta); }
+    else {
+      r.actualizadas++; if (editada(e)) r.ediciones.push(e.etiqueta);
+      const cs = cambiosDocumentos(e, n);
+      r.cambios.push(...cs);
+      cs.length ? r.conCambios++ : r.sinCambios++;
+    }
   }
   for (const e of existentes) {
     if (e.archivada_en || !tipos.includes(e.tipo) || vistas.has(`${e.tipo}|${e.identificador}`)) continue;

@@ -11,7 +11,7 @@ const U = { admin: "00000000-0000-0000-0000-000000000001", trab: "00000000-0000-
 async function nuevaBd() {
   const db = new PGlite();
   await db.exec(sql("./sql/stub.sql"));
-  for (const f of ["001_schema", "002_rls", "003_funciones"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
+  for (const f of ["001_schema", "002_rls", "003_funciones", "004_carga_masiva"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
   await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated;
     grant usage on all sequences in schema public to authenticated;`);
   for (const [k, id] of Object.entries(U)) await db.exec(`insert into auth.users (id,email) values ('${id}','${k}@x.com')`);
@@ -145,4 +145,22 @@ test("importar con p_tipos solo archiva ese tipo (hoja ausente no borra el resto
   const r = await imp(db, "admin", [ent("20111111112")], ["empleado"]);
   assert.equal(r.archivadas, 0);
   assert.equal((await db.query(`select count(*)::int n from entidades where archivada_en is null`)).rows[0].n, 2);
+});
+
+test("carga_masiva_documento: crea y actualiza en bloque, con permisos y atomicidad", async () => {
+  const db = await nuevaBd();
+  await imp(db, "admin", [ent("20111111112"), ent("20222222223", [])]);
+  const ids = (await db.query("select id from entidades order by identificador")).rows.map((r) => r.id);
+  const masiva = (q, lista, fecha = "2031-05-01", doc = "Cuota") => como(db, q, () =>
+    db.query(`select carga_masiva_documento($1,$2::uuid[],$3,true,$4::date,false,false) n`, [ORG, lista, doc, fecha]).then((r) => r.rows[0].n));
+  assert.equal(await masiva("trab", ids), 2);
+  const fechas = (await db.query("select to_char(vencimiento,'YYYY-MM-DD') f from documentos where nombre='Cuota'")).rows.map((r) => r.f);
+  assert.deepEqual(fechas, ["2031-05-01", "2031-05-01"]);
+  assert.equal(await masiva("admin", [ids[0]], "2032-01-01"), 1);                 // actualiza el existente, no duplica
+  assert.equal((await db.query("select count(*)::int c from documentos where nombre='Cuota'")).rows[0].c, 2);
+  await falla(masiva("rev", ids), /Sin permiso/);
+  await falla(masiva("off", ids), /Sin permiso/);
+  await falla(masiva("trab", ids, null), /fecha o una marca/);
+  await falla(masiva("trab", [ids[0], "99999999-9999-9999-9999-999999999999"], "2040-01-01"), /no existe/);
+  assert.equal((await db.query("select to_char(vencimiento,'YYYY-MM-DD') f from documentos where nombre='Cuota' and entidad_id=$1", [ids[0]])).rows[0].f, "2032-01-01"); // lo fallido no tocó nada
 });

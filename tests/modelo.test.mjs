@@ -72,6 +72,23 @@ test("diffImportacion: nuevas, actualizadas, restauradas, archivadas y ediciones
   assert.equal(diffImportacion(nuevas, existentes, null).ediciones.length, 3); // sin importación previa: todo es manual
 });
 
+test("diffImportacion: compara fechas documento por documento", () => {
+  const doc = (nombre, vencimiento, extra = {}) => ({ nombre, vencimiento, presentado: false, no_aplica: false, ...extra });
+  const ex = (id, documentos) => ({ tipo: "empleado", identificador: id, etiqueta: `E-${id}`, archivada_en: null, actualizada_en: "2026-10-01T00:00:00Z", documentos });
+  const existentes = [
+    ex("1", [doc("DNI", "2026-01-01"), doc("Apto", "2026-05-05")]),
+    ex("2", [doc("DNI", "2027-01-01")]),
+  ];
+  const nuevas = [
+    { tipo: "empleado", identificador: "1", documentos: [doc("DNI", "2028-01-01"), doc("Apto", "2026-05-05", { presentado: true }), doc("EPP", "2027-02-02")] },
+    { tipo: "empleado", identificador: "2", documentos: [doc("DNI", "2027-01-01")] },
+  ];
+  const r = diffImportacion(nuevas, existentes, null);
+  assert.deepEqual(r.cambios.map((c) => [c.entidad, c.documento, c.tipo]), [["E-1", "DNI", "fecha"], ["E-1", "Apto", "marca"], ["E-1", "EPP", "nuevo"]]);
+  assert.deepEqual(r.cambios[0].antes + ">" + r.cambios[0].despues, "2026-01-01>2028-01-01");
+  assert.deepEqual([r.conCambios, r.sinCambios], [1, 1]);
+});
+
 test("CUIL con dígito verificador y dominios", () => {
   assert.equal(cuilValido("20111111112"), true);
   assert.equal(cuilValido("20111111113"), false);
@@ -88,7 +105,7 @@ test("CUIL con dígito verificador y dominios", () => {
 test("matriz de permisos por rol", () => {
   const esperado = {
     admin: ACCIONES,
-    trabajador: ["ver", "pdf", "editarEntidad", "agregarEntidad"],
+    trabajador: ["ver", "pdf", "editarEntidad", "agregarEntidad", "cargaMasiva"],
     revisor: ["ver", "pdf"],
   };
   for (const [rol, lista] of Object.entries(esperado))

@@ -79,6 +79,10 @@ export function crearBackend() {
     async guardarEntidad({ id, org_id, esperada, ent }) {
       return ok(await sb.rpc("guardar_entidad", { p_id: id ?? null, p_org: org_id, p_esperada: esperada ?? null, p_ent: ent }));
     },
+    async cargaMasiva({ orgId, entidadIds, documento, requerido, vencimiento, presentado, no_aplica }) {
+      return ok(await sb.rpc("carga_masiva_documento", { p_org: orgId, p_entidades: entidadIds, p_documento: documento, p_requerido: requerido,
+        p_vencimiento: vencimiento || null, p_presentado: !!presentado, p_no_aplica: !!no_aplica }));
+    },
     async archivar(id, archivar) { ok(await sb.rpc("archivar_entidad", { p_id: id, p_archivar: archivar })); },
     async eliminar(id) {
       const r = ok(await sb.from("entidades").delete().eq("id", id).select("id"));
