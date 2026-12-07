@@ -365,11 +365,11 @@ npx supabase functions deploy usuarios-admin --no-verify-jwt --yes --remote=<ref
 
 **Pendiente / a verificar**
 - ~~Ejecutar `005_archivar_trabajador.sql`~~ **Hecho** (el usuario lo ejecutó en Supabase el 2026-12-07): el trabajador ya puede archivar. No hizo falta nada más para los datos nuevos del empleado: `entidades.datos` ya existía. Los empleados ya cargados quedan sin puesto/área/etc. hasta que se completen en la ficha o se vuelva a importar el Excel (la importación pisa `datos`).
-- Crear el **primer administrador** (`servicios@lcampassi.com`) en Authentication y ejecutar `bootstrap_admin`; desactivar *Allow new users to sign up*; configurar *Site URL / Redirect URLs* con la URL de Pages.
+- Crear el **primer administrador** en Authentication → Users (el usuario ya definió la cuenta y una clave inicial; **no se anotan en el repo**) y ejecutar `bootstrap_admin`; desactivar *Allow new users to sign up*; configurar *Site URL / Redirect URLs* con la URL de Pages. Decisión del usuario: las claves se cambian después (cuando se haga, usar *Mi cuenta*). Ojo: `bootstrap_admin` deja `debe_cambiar_clave = false`, así que el sistema **no** obliga a cambiarla en el primer ingreso (para forzarlo: `update public.perfiles set debe_cambiar_clave = true where lower(email) = lower('correo')`).
 - **Prueba end-to-end real** con las tres cuentas (admin, trabajador, revisor), importación del Excel, edición, archivado, PDF.
 - **Rotar** la `sb_secret_…` expuesta del proyecto anterior (§6.5).
-- El proyecto Supabase actual es de la cuenta personal del desarrollador; la decisión original era que **lo cree la empresa**. Si pasa a la empresa, transferir el proyecto o recrearlo (migraciones + función + `config.js`).
-- Plan Supabase: el gratuito **se pausa por inactividad y no hace respaldos**; recomendar plan con respaldos (datos personales: CUIL, aptos médicos).
+- El proyecto Supabase actual es de la cuenta personal del desarrollador; la decisión original era que **lo cree la empresa**. **Decisión del usuario (2026-12-07): todavía no se pasa a una cuenta de la empresa.** Cuando se haga, transferir el proyecto o recrearlo (migraciones + función + `config.js`).
+- Plan Supabase: el gratuito **se pausa por inactividad y no hace respaldos** (datos personales: CUIL, aptos médicos). **Decisión del usuario: los respaldos los hace el equipo por su cuenta** (más la copia semanal en Excel de §8.6); no hay que implementar nada más por ahora.
 - Recuperación de contraseña por correo (requiere SMTP propio): hoy la restablece el admin.
 - Mejoras posibles: historial de cambios (descartado por ahora), avisos por correo (descartado), pruebas automatizadas del panel/Chart.js, E2E contra Supabase local, mover `instalar-todo.sql`/`pegar-en-el-panel.ts` a generación automática.
 
