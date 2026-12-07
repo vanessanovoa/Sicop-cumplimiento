@@ -102,9 +102,18 @@ $("pop-user").addEventListener("click", () => { $("pop-user").hidden = true; });
 
 // ---------- PDF ----------
 // Informe general (todas las empresas) o de una sola empresa. Solo lista lo vencido o por vencer.
-function descargarInforme(empresa) {
+let logoCache;
+async function logoDataUrl() {   // logo de GV Soluciones para la portada del PDF (si no carga, el PDF sale sin logo)
+  if (logoCache !== undefined) return logoCache;
   try {
-    const c = corte(), blob = generarPdf(window.jspdf.jsPDF, registros(), c, umbral(), empresa);
+    const b = await (await fetch("img/logo.png")).blob();
+    logoCache = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
+  } catch { logoCache = null; }
+  return logoCache;
+}
+async function descargarInforme(empresa) {
+  try {
+    const c = corte(), blob = generarPdf(window.jspdf.jsPDF, registros(), c, umbral(), empresa, await logoDataUrl());
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
     a.download = `informe_${empresa ? empresa.replace(/[^\w-]+/g, "_") : "general"}_${fmtISO(c).replaceAll("-", "")}.pdf`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);

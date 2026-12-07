@@ -96,7 +96,8 @@ function tablaResumen(doc, filas, y) {
   });
 }
 
-function portada(doc, reg, corte, umbral, empresa, hasta) {
+function portada(doc, reg, corte, umbral, empresa, hasta, logo) {
+  if (logo) { try { doc.addImage(logo, "PNG", M, 10, 31, 11.8); } catch { /* sin logo */ } }
   doc.setTextColor(...GRIS).setFont("helvetica", "bold").setFontSize(24);
   doc.text("Reporte Ejecutivo de Cumplimiento SICOP", M, 38);
   doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(60);
@@ -106,7 +107,7 @@ function portada(doc, reg, corte, umbral, empresa, hasta) {
   doc.setFont("helvetica", "bold").setFontSize(14).setTextColor(...GRIS).text("Resumen ejecutivo semanal", M, y + 8);
   y += 14;
   const al = reg.filter((r) => r.estado === AL_DIA).length, pct = reg.length ? Math.round(al / reg.length * 1000) / 10 : 0;
-  const w = 267 / 6, kp = [["Auditados", reg.length, [15, 61, 117]], ...ESTADOS.map((e) => [e, reg.filter((r) => r.estado === e).length, hex(COLORES[e][0])]), ["% Cumplimiento", `${pct}%`, GRIS]];
+  const w = 267 / 4, kp = [...ESTADOS.slice(0, 3).map((e) => [e, reg.filter((r) => r.estado === e).length, hex(COLORES[e][0])]), ["% Cumplimiento", `${pct}%`, GRIS]];
   kp.forEach(([lab, n, c], i) => {
     const x = M + i * w;
     doc.setDrawColor(...GRIS).rect(x, y, w, 22);
@@ -124,13 +125,14 @@ function portada(doc, reg, corte, umbral, empresa, hasta) {
  * Devuelve un Blob PDF. jsPDF debe traer el plugin autoTable.
  * `empresa` = nombre de una organización para el informe de esa empresa; vacío = informe general (todas).
  * El informe cubre desde la fecha de emisión (`corte`) hasta `corte + umbral` días.
+ * `logo` = data URL PNG opcional (se dibuja en la portada).
  */
-export function generarPdf(jsPDF, reg, corte, umbral, empresa = "") {
+export function generarPdf(jsPDF, reg, corte, umbral, empresa = "", logo = null) {
   const datos = empresa ? reg.filter((r) => r.empresa === empresa) : reg;
   const hasta = new Date(corte.getTime() + umbral * DIA_MS);
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   doc.setProperties({ title: empresa ? `Reporte SICOP - ${empresa}` : "Reporte SICOP" });
-  portada(doc, datos, corte, umbral, empresa, hasta);
+  portada(doc, datos, corte, umbral, empresa, hasta, logo);
   const conEmpresa = !empresa;
   for (const sec of SECCIONES) tablaSeccion(doc, sec, datos, conEmpresa, hasta);
   const n = doc.getNumberOfPages();

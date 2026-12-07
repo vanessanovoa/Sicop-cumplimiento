@@ -4,6 +4,7 @@ import { jsPDF } from "jspdf";
 import { applyPlugin } from "jspdf-autotable";
 import { generarPdf, matriz } from "../docs/js/report.js";
 import { evaluar } from "../docs/js/rules.js";
+import fs from "node:fs";
 
 const corte = new Date(Date.UTC(2026, 10, 2));
 const d = (y, m, dd) => new Date(Date.UTC(y, m - 1, dd));
@@ -40,6 +41,9 @@ test("el PDF general y el de una empresa se generan", async () => {
   const general = await buf(""), cmas = await buf("CMAS");
   for (const b of [general, cmas]) assert.equal(b.subarray(0, 4).toString(), "%PDF");
   assert.ok(general.length > 0 && cmas.length > 0);
+  const logo = "data:image/png;base64," + fs.readFileSync(new URL("../docs/img/logo.png", import.meta.url)).toString("base64");
+  const conLogo = Buffer.from(await generarPdf(jsPDF, reg, corte, 15, "", logo).arrayBuffer());
+  assert.ok(conLogo.length > general.length);                   // el logo se incrusta en la portada
   await buf("NO EXISTE");                                       // empresa sin datos: tampoco falla
   if (process.env.SICOP_PDF_OUT) await (await import("node:fs/promises")).writeFile(process.env.SICOP_PDF_OUT, general);
 });
