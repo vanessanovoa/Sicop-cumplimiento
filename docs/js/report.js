@@ -59,13 +59,14 @@ function celdaDoc(d) {
   return { content: fecha ? `${ETIQUETA[d.estado]}\n${fecha}` : ETIQUETA[d.estado], styles: { textColor: fg, fillColor: bg, fontStyle: "bold", halign: "center" } };
 }
 
-function tablaSeccion(doc, sec, reg, conEmpresa, hasta) {
+/** Dibuja una sección a continuación de lo anterior (sin salto de página forzado). Devuelve la nueva posición vertical. */
+function tablaSeccion(doc, sec, reg, conEmpresa, hasta, y) {
   const { filas, columnas } = matriz(reg, sec);
-  doc.addPage();
-  doc.setFont("helvetica", "bold").setFontSize(15).setTextColor(...GRIS).text(`${sec.titulo} (${filas.length})`, M, 22);
+  if (y > 165) { doc.addPage(); y = 20; }           // sin lugar para el título y al menos una fila: página nueva
+  doc.setFont("helvetica", "bold").setFontSize(15).setTextColor(...GRIS).text(`${sec.titulo} (${filas.length})`, M, y);
   doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(60)
-    .text(`Solo se listan los que tienen al menos un requisito vencido, por vencer o pendiente (hasta el ${fmtFecha(hasta)}).`, M, 29);
-  if (!filas.length) { doc.setFontSize(10).text("Ninguno tiene documentos vencidos, por vencer ni pendientes.", M, 38); return; }
+    .text(`Solo se listan los que tienen al menos un requisito vencido, por vencer o pendiente (hasta el ${fmtFecha(hasta)}).`, M, y + 6);
+  if (!filas.length) { doc.setFontSize(10).text("Ninguno tiene documentos vencidos, por vencer ni pendientes.", M, y + 14); return y + 24; }
 
   const head = [...(conEmpresa ? ["Empresa"] : []), ...(sec.grupo ? [sec.grupo] : []), sec.nombre, ...(sec.id ? [sec.id] : []), ...columnas];
   const fijas = head.length - columnas.length;
@@ -74,11 +75,12 @@ function tablaSeccion(doc, sec, reg, conEmpresa, hasta) {
     return [...(conEmpresa ? [f.empresa] : []), ...(sec.grupo ? [f.subgrupo] : []), f.entidad, ...(sec.id ? [f.id] : []), ...columnas.map((c) => celdaDoc(porDoc.get(c)))];
   });
   doc.autoTable({
-    startY: 34, margin: { left: M, right: M, top: 18, bottom: 14 }, head: [head], body, theme: "grid",
+    startY: y + 10, margin: { left: M, right: M, top: 18, bottom: 14 }, head: [head], body, theme: "grid",
     styles: { fontSize: 7.5, cellPadding: 1.4, lineColor: [215, 222, 232], lineWidth: 0.1, valign: "middle", overflow: "linebreak" },
     headStyles: { fillColor: GRIS, textColor: 255, halign: "center" },
     didParseCell: (d) => { if (d.section === "head" && d.column.index < fijas) d.cell.styles.halign = "left"; },
   });
+  return doc.lastAutoTable.finalY + 12;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -118,7 +120,9 @@ function portada(doc, reg, corte, umbral, empresa, hasta, logo) {
   if (!empresa) {   // en el informe de una empresa los cuadros de arriba ya son su resumen
     doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(0).text("Por empresa", M, y);
     tablaResumen(doc, resumen(reg), y + 3);
+    return doc.lastAutoTable.finalY + 12;
   }
+  return y + 4;
 }
 
 /**
@@ -132,9 +136,8 @@ export function generarPdf(jsPDF, reg, corte, umbral, empresa = "", logo = null)
   const hasta = new Date(corte.getTime() + umbral * DIA_MS);
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   doc.setProperties({ title: empresa ? `Reporte SICOP - ${empresa}` : "Reporte SICOP" });
-  portada(doc, datos, corte, umbral, empresa, hasta, logo);
-  const conEmpresa = !empresa;
-  for (const sec of SECCIONES) tablaSeccion(doc, sec, datos, conEmpresa, hasta);
+  let y = portada(doc, datos, corte, umbral, empresa, hasta, logo);
+  for (const sec of SECCIONES) y = tablaSeccion(doc, sec, datos, !empresa, hasta, y);
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
     doc.setPage(i).setFont("helvetica", "normal").setFontSize(8).setTextColor(...GRIS);
