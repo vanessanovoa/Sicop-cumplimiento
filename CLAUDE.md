@@ -364,7 +364,7 @@ npx supabase functions deploy usuarios-admin --no-verify-jwt --yes --remote=<ref
 **Hecho y funcionando**: sitio publicado; tablas, RLS y funciones creadas; función `usuarios-admin` desplegada (responde 403 sin admin); anónimo no ve nada; pruebas locales en verde.
 
 **Pendiente / a verificar**
-- **Ejecutar `005_archivar_trabajador.sql` en el SQL Editor de Supabase** (permite que el trabajador archive; sin esto el servidor sigue rechazándolo). No hace falta nada más para los datos nuevos del empleado: `entidades.datos` ya existía. Los empleados ya cargados quedan sin puesto/área/etc. hasta que se completen en la ficha o se vuelva a importar el Excel (la importación pisa `datos`).
+- ~~Ejecutar `005_archivar_trabajador.sql`~~ **Hecho** (el usuario lo ejecutó en Supabase el 2026-12-07): el trabajador ya puede archivar. No hizo falta nada más para los datos nuevos del empleado: `entidades.datos` ya existía. Los empleados ya cargados quedan sin puesto/área/etc. hasta que se completen en la ficha o se vuelva a importar el Excel (la importación pisa `datos`).
 - Crear el **primer administrador** (`servicios@lcampassi.com`) en Authentication y ejecutar `bootstrap_admin`; desactivar *Allow new users to sign up*; configurar *Site URL / Redirect URLs* con la URL de Pages.
 - **Prueba end-to-end real** con las tres cuentas (admin, trabajador, revisor), importación del Excel, edición, archivado, PDF.
 - **Rotar** la `sb_secret_…` expuesta del proyecto anterior (§6.5).
