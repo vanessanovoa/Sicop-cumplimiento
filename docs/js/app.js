@@ -23,7 +23,7 @@ const RUTAS = {
   "entidades/empleado":  { titulo: "Empleados", crumb: "Empleados", permiso: "ver", sub: () => "Personas con sus documentos", vista: (c) => renderEntidades(c, "empleado") },
   "entidades/vehiculo":  { titulo: "Vehículos", crumb: "Vehículos", permiso: "ver", sub: () => "Unidades con sus documentos", vista: (c) => renderEntidades(c, "vehiculo") },
   "entidades/proveedor": { titulo: "Proveedores", crumb: "Proveedores", permiso: "ver", sub: () => "Requisitos y documentos de proveedores", vista: (c) => renderEntidades(c, "proveedor") },
-  "importar":      { titulo: "Importar Excel", crumb: "Importar", permiso: "importar", sub: () => "Carga semanal de archivos", vista: renderImportar },
+  "importar":      { titulo: "Importar y copia de seguridad", crumb: "Importar", permiso: "importar", sub: () => "Carga inicial desde Excel y copia de seguridad semanal", vista: renderImportar },
   "organizaciones": { titulo: "Organizaciones", crumb: "Organizaciones", permiso: "gestionarOrgs", sub: () => "Catálogo de empresas", vista: renderOrganizaciones },
   "usuarios":      { titulo: "Usuarios", crumb: "Usuarios", permiso: "gestionarUsuarios", sub: () => "Cuentas y roles", vista: renderUsuarios },
   "ajustes":       { titulo: "Parámetros", crumb: "Parámetros", permiso: "gestionarAjustes", sub: () => "Reglas de clasificación", vista: renderAjustes },
@@ -32,7 +32,7 @@ const RUTAS = {
 const NAV = [
   ["General", [["panel", "layout-dashboard", "Panel"]]],
   ["Entidades", [["entidades/empleado", "users", "Empleados"], ["entidades/vehiculo", "truck", "Vehículos"], ["entidades/proveedor", "file-text", "Proveedores"]]],
-  ["Administración", [["importar", "upload", "Importar Excel"], ["organizaciones", "building-2", "Organizaciones"], ["usuarios", "user-cog", "Usuarios"], ["ajustes", "sliders-horizontal", "Parámetros"]]],
+  ["Administración", [["importar", "upload", "Importar / Copia"], ["organizaciones", "building-2", "Organizaciones"], ["usuarios", "user-cog", "Usuarios"], ["ajustes", "sliders-horizontal", "Parámetros"]]],
 ];
 const rutaActual = () => location.hash.replace(/^#\//, "") || "panel";
 

@@ -11,7 +11,7 @@ const U = { admin: "00000000-0000-0000-0000-000000000001", trab: "00000000-0000-
 async function nuevaBd() {
   const db = new PGlite();
   await db.exec(sql("./sql/stub.sql"));
-  for (const f of ["001_schema", "002_rls", "003_funciones", "004_carga_masiva"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
+  for (const f of ["001_schema", "002_rls", "003_funciones", "004_carga_masiva", "005_archivar_trabajador"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
   await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated;
     grant usage on all sequences in schema public to authenticated;`);
   for (const [k, id] of Object.entries(U)) await db.exec(`insert into auth.users (id,email) values ('${id}','${k}@x.com')`);
@@ -63,18 +63,34 @@ test("perfiles: nadie escala su rol desde el cliente", async () => {
   assert.equal((await db.query(`select rol from perfiles where user_id='${U.trab}'`)).rows[0].rol, "trabajador");
 });
 
-test("archivar: trabajador no; admin sí; borrado solo de archivadas y solo admin", async () => {
+test("archivar: admin y trabajador sí; restaurar solo admin; borrado solo de archivadas y solo admin", async () => {
   const db = await nuevaBd();
-  await imp(db, "admin", [ent("20111111112")]);
-  const id = (await db.query("select id from entidades")).rows[0].id;
-  await falla(como(db, "trab", () => db.query(`update entidades set archivada_en=now() where id='${id}'`)), /administrador/);
+  await imp(db, "admin", [ent("20111111112"), ent("20222222223")]);
+  const [id, idT] = (await db.query("select id from entidades order by identificador")).rows.map((r) => r.id);
+  const arch = async (i) => (await db.query(`select archivada_en is not null a, archivada_por p from entidades where id='${i}'`)).rows[0];
+  // el revisor no archiva (ni por la función ni directo)
+  await falla(como(db, "rev", () => db.query(`select archivar_entidad('${id}', true)`)), /Sin permiso/);
+  await como(db, "rev", () => db.query(`update entidades set archivada_en=now() where id='${id}'`));   // RLS: 0 filas, no la toca
+  assert.equal((await arch(id)).a, false, "el revisor no archivó");
+  // el trabajador archiva con la función y también con un update directo; queda a su nombre
+  await como(db, "trab", () => db.query(`select archivar_entidad('${id}', true)`));
+  assert.deepEqual(await arch(id), { a: true, p: U.trab });
+  await como(db, "trab", () => db.query(`update entidades set archivada_en=now(), archivada_por='${U.admin}' where id='${idT}'`));
+  assert.deepEqual(await arch(idT), { a: true, p: U.trab }, "no puede atribuirle el archivado a otra persona");
+  // pero NO restaura (ni con la función ni directo) ni cambia una ya archivada
+  await falla(como(db, "trab", () => db.query(`select archivar_entidad('${id}', false)`)), /administrador/);
+  await falla(como(db, "trab", () => db.query(`update entidades set archivada_en=null, archivada_por=null where id='${id}'`)), /administrador/);
   await falla(como(db, "trab", () => db.query(`select archivar_entidad('${id}', true)`)), /administrador/);
-  await como(db, "trab", () => db.query(`update entidades set subgrupo='Nuevo' where id='${id}'`));
-  await como(db, "admin", () => db.query(`select archivar_entidad('${id}', true)`));
+  assert.equal((await arch(id)).a, true, "sigue archivada");
+  // el admin restaura; el trabajador sigue pudiendo editar datos de una activa
+  await como(db, "admin", () => db.query(`select archivar_entidad('${idT}', false)`));
+  assert.deepEqual(await arch(idT), { a: false, p: null });
+  await como(db, "trab", () => db.query(`update entidades set subgrupo='Nuevo' where id='${idT}'`));
+  await como(db, "admin", () => db.query(`select archivar_entidad('${idT}', true)`));
   assert.equal((await como(db, "trab", () => db.query(`delete from entidades where id='${id}' returning 1`))).rows.length, 0);
   assert.equal((await como(db, "admin", () => db.query(`delete from entidades where id='${id}' returning 1`))).rows.length, 1);
-  const id2 = (await imp(db, "admin", [ent("20222222223")]), (await db.query("select id from entidades")).rows[0].id);
-  assert.equal((await como(db, "admin", () => db.query(`delete from entidades where id='${id2}' returning 1`))).rows.length, 0, "activa no se borra");
+  await como(db, "admin", () => db.query(`select archivar_entidad('${idT}', false)`));
+  assert.equal((await como(db, "admin", () => db.query(`delete from entidades where id='${idT}' returning 1`))).rows.length, 0, "activa no se borra");
 });
 
 test("importar: solo admin; crea, actualiza, archiva ausentes, restaura reaparecidos", async () => {

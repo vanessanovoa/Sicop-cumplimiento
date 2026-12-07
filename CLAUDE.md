@@ -11,8 +11,9 @@ Idioma del proyecto: **español** (código, comentarios, interfaz, commits). Los
 Una empresa de 4 personas gestiona la documentación de cumplimiento (empleados, vehículos y proveedores de varias organizaciones/clientes) en el sistema externo **SICOP**.
 Esta aplicación es el **registro central** de esa información:
 
-- **Un administrador** (dueño de la app) carga cada **lunes** los Excel de control de SICOP. Esa carga es la base de datos.
-- Entre cargas, el equipo **edita fechas y marcas**, **agrega** entidades nuevas y **archiva** las que ya no corresponden, mediante formularios.
+- **Un administrador** (dueño de la app) hace una **carga inicial** con los Excel de control de SICOP (o cuando suma una empresa nueva). **Desde ahí los datos se mantienen en este sistema** y no se vuelven a importar Excel (la importación queda disponible por si hace falta).
+- El equipo **edita fechas y marcas**, **agrega** entidades nuevas, **archiva** las que ya no corresponden y hace **cargas masivas**, mediante formularios.
+- Una vez por semana el administrador descarga una **copia de seguridad en Excel** (tablas simples con los datos y las fechas) como resguardo.
 - Los **jefes** entran al **panel**, ven qué está vencido / por vencer / en trámite y **descargan el PDF ejecutivo**.
 
 No reemplaza a SICOP ni se conecta con él: SICOP sigue siendo el sistema donde se gestionan los trámites. Esta app solo consolida y reporta.
@@ -25,6 +26,7 @@ No reemplaza a SICOP ni se conecta con él: SICOP sigue siendo el sistema donde 
 | Guardar datos compartidos con permisos por rol | Supabase (`supabase/`) |
 | Panel, listas, fichas, importador, administración | `docs/js/views/*` |
 | PDF ejecutivo | `docs/js/report.js` |
+| Copia de seguridad en Excel | `docs/js/exportar.js` (+ `docs/vendor/xlsx.mini.min.js`) |
 
 ### Direcciones
 - Repo: `https://github.com/vanessanovoa/Sicop-cumplimiento` (**público**; rama `main`; el sitio sale de la carpeta `docs/`).
@@ -83,6 +85,8 @@ Archivo tipo `CMAS F-1 Objetivos del Cliente SICOP(Documentación).xlsx`. **No s
 - Nombre de la organización sugerida = texto previo a ` F-1` en el nombre del archivo (`nombreEmpresa`).
 - Hojas buscadas por **inclusión del texto normalizado** (sin tildes, minúsculas): `empleado`, `vehiculo`, `proveedor`.
 - Encabezados normalizados con `norm()` (NFKD, sin diacríticos, espacios colapsados, minúsculas). Se resuelven por alias (`apellido`, `nombre`, `cuil`, `abm`, `distribuidora`, `sucursal`, `dominio`, `alta sicop`, `marca`, `modelo`, `lugar donde reside`/`sucursal`, `requisito`, `documentos`, `frecuencia`).
+- **Datos propios del empleado**: de la hoja Empleados se leen también **Puesto, Area, Sucursal, Fecha de Nac. y Fecha de alta** (= fecha de ingreso), por el texto de la cabecera (no por la letra de la columna). Se guardan en `entidades.datos` (`puesto`, `area`, `sucursal`, `fecha_nacimiento`, `fecha_ingreso`; las fechas como `YYYY-MM-DD`). La **Distribuidora** va a `subgrupo` y la Sucursal queda aparte (decisión del usuario: van por separado; las listas de empleados y la carga masiva tienen una columna para cada una). Una fecha que no se entiende genera un aviso (“la fecha de nacimiento no es una fecha válida…”) y queda sin cargar.
+- Una celda con formato de fecha pero un **número imposible** (p. ej. `6697938`) no tira abajo la lectura: queda como «Dato inválido» (Vencido).
 - **Validaciones con aviso (no bloquean)**: CUIL de 11 dígitos, CUIL duplicado, dominio con formato inusual (`DOMINIO_RE = /^([A-Z]{2}\d{3}[A-Z]{2}|[A-Z]{3}\d{3})$/`), dominio duplicado, hoja ausente, columnas clave ausentes, “no se extrajo ningún documento”.
 - La salida de `leerExcel(XLSX, buffer, nombre, empresaForzada)` es `{empresa, filas, avisos}` con **filas** `{empresa, categoria, subgrupo, entidad, id, documento, valor, flag, requerido}`. Es el formato común que consumen el motor de reglas y el importador.
 - `construirRegistros(filas, corte, umbral)` aplica `evaluar` y produce **registros** `{empresa, categoria, subgrupo, entidad, id, documento, vencimiento, dias, estado, detalle}` (los que alimentan panel y PDF).
@@ -90,6 +94,7 @@ Archivo tipo `CMAS F-1 Objetivos del Cliente SICOP(Documentación).xlsx`. **No s
 ### 3.1 Rendimiento (`src/limpiar.js`)
 La hoja de Vehículos del Excel de muestra pesa **107 MB de XML** por millones de celdas vacías con formato (`<c r="A1" s="3"/>`). Leerla tardaba ~9 s (más en navegador).
 `limpiarLibro(buffer)` descomprime con **fflate**, elimina esas celdas vacías de las hojas de más de 2 MB y re-empaqueta sin compresión: **~1 s**, resultado idéntico (test `limpiarLibro`). Si algo falla, devuelve el archivo original.
+**Versión del lector**: el navegador puede conservar en caché el worker aunque se recargue la página (`Ctrl+Shift+R` no siempre lo refresca), y un lector viejo cargaría los empleados sin los datos nuevos y la importación pisaría lo ya cargado. Por eso `loader.js` exporta `VERSION_LECTOR` (subirla cada vez que cambie lo que produce `leerExcel`), el worker la informa en cada respuesta, la página lo abre como `worker.bundle.js?v=<versión>` y **se niega a importar** si no coincide. Un test comprueba que `worker.bundle.js` esté al día con `loader.js` (si falla: `npm run build`).
 La lectura corre en un **Web Worker** (`src/worker.js` → `docs/js/worker.bundle.js`) para no congelar la interfaz. Recomendación de fondo al cliente: limpiar el Excel de origen (`Ctrl+Fin`, borrar filas/columnas sobrantes).
 
 ---
@@ -122,7 +127,7 @@ Principios de diseño:
 
 ## 5. Base de datos (Supabase / Postgres)
 
-Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql`, `004_carga_masiva.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
+Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql`, `004_carga_masiva.sql`, `005_archivar_trabajador.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
 
 ### 5.1 Tablas (`001_schema.sql`)
 | Tabla | Columnas clave | Notas |
@@ -130,7 +135,7 @@ Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls
 | `perfiles` | `user_id` (PK → `auth.users`, cascade), `email`, `nombre`, `rol` (`admin`/`trabajador`/`revisor`), `activo`, `debe_cambiar_clave`, `creado_en` | El **rol vive acá**, nunca en el cliente. |
 | `organizaciones` | `id` uuid, `nombre`, `activa`, `creada_en` | Índice único `lower(nombre)`. Catálogo manual (lo crea el admin). |
 | `tipos_documento` | `id`, `categoria` (`Empleados`/`Vehículos`/`Proveedores`), `nombre`, `requerido`, `orden`; único `(categoria,nombre)` | Catálogo para dar de alta entidades a mano (precarga los documentos). Sembrado con los documentos de §2.2. |
-| `entidades` | `id`, `org_id`→organizaciones, `tipo` (`empleado`/`vehiculo`/`proveedor`), `etiqueta`, `identificador`, `subgrupo`, `datos` jsonb, `archivada_en`, `archivada_por`, `creada_en`, `actualizada_en`, `actualizada_por` | Unidad de edición. **Índice único parcial** `(org_id, tipo, identificador) WHERE archivada_en IS NULL`. |
+| `entidades` | `id`, `org_id`→organizaciones, `tipo` (`empleado`/`vehiculo`/`proveedor`), `etiqueta`, `identificador`, `subgrupo`, `datos` jsonb, `archivada_en`, `archivada_por`, `creada_en`, `actualizada_en`, `actualizada_por` | Unidad de edición. `datos` guarda los datos propios del empleado (Puesto, Área, Sucursal, fecha de nacimiento y de ingreso). **Índice único parcial** `(org_id, tipo, identificador) WHERE archivada_en IS NULL`. |
 | `documentos` | `id`, `entidad_id`→entidades (**on delete cascade**), `nombre`, `requerido`, `vencimiento` date null, `presentado`, `no_aplica`, `obs`, `actualizado_en`, `actualizado_por`; único `(entidad_id,nombre)` | Una fila por documento de la entidad. |
 | `importaciones` | `id`, `org_id`, `archivo`, `por`, `fecha`, `resumen` jsonb | **No es historia de datos**: solo sirve para “última importación” y para detectar ediciones manuales posteriores. |
 | `app_settings` | `id` (siempre 1, `check (id=1)`), `umbral_por_vencer` (1–90, def. 15), `usar_fecha_hoy`, `fecha_corte` | Parámetros globales. |
@@ -148,7 +153,8 @@ La clave natural `(org_id, tipo, identificador)` es la que usa la importación p
 | indicador `1` a la izquierda | `presentado = true` |
 | `NA` / `no aplica` | `no_aplica = true` |
 | vacío / `FALTANTE` / `NO` / texto inválido | `vencimiento = null` (si es requerido se muestra Vencido-faltante) |
-| Distribuidora / Sucursal, lugar de residencia, requisito | `entidades.subgrupo` |
+| Distribuidora (empleados), lugar de residencia (vehículos), requisito (proveedores) | `entidades.subgrupo` |
+| Puesto, Área, Sucursal, Fecha de Nac., Fecha de alta (solo empleados) | `entidades.datos` (`puesto`, `area`, `sucursal`, `fecha_nacimiento`, `fecha_ingreso`) |
 | Apellido+Nombre, Marca+Modelo, “Documentos” | `entidades.etiqueta` |
 Nota: un texto inválido se pierde al importar (se convierte en `null`); el aviso queda en la vista previa.
 
@@ -162,8 +168,9 @@ Nota: un texto inválido se pierde al importar (se convierte en `null`); el avis
 | Ver panel, listas, descargar PDF | ✔ | ✔ | ✔ |
 | Editar y agregar entidades | ✔ | ✔ | — |
 | Carga masiva de un requisito | ✔ | ✔ | — |
-| Archivar / restaurar / eliminar definitivamente | ✔ | — | — |
-| Importar Excel | ✔ | — | — |
+| Archivar un empleado / vehículo / proveedor | ✔ | ✔ | — |
+| Restaurar lo archivado, ver archivados y eliminar definitivamente | ✔ | — | — |
+| Importar Excel (carga inicial) y descargar la copia de seguridad en Excel | ✔ | — | — |
 | Organizaciones, parámetros, usuarios | ✔ | — | — |
 Todos ven **todas** las organizaciones (decisión del usuario). El **CUIL se muestra completo** a todos los roles (decisión del usuario; conviene validarlo con quien corresponda por protección de datos).
 La misma matriz está en `docs/js/permisos.js` (`puede(rol, accion)`) y se prueba contra el backend.
@@ -173,7 +180,7 @@ La misma matriz está en `docs/js/permisos.js` (`puede(rol, accion)`) y se prueb
 - RLS **habilitado en todas las tablas**. Lectura (`select`): cualquier usuario activo (en `perfiles` también la propia fila).
 - Escritura directa: `organizaciones`, `tipos_documento`, `app_settings` (update) solo admin. `entidades` insert/update por `puedo_editar()`; **delete solo admin y solo si está archivada**. `documentos` insert/update/delete por `puedo_editar()`. `perfiles` e `importaciones` **sin escritura desde el cliente** (solo la Edge Function con `service_role` y las funciones `security definer`).
 - Políticas `to authenticated`; **anon no accede a nada**.
-- **Trigger `entidades_guardia`** (before update): solo un admin puede cambiar `archivada_en/archivada_por`; nadie puede cambiar `org_id` ni `tipo`; sella `actualizada_en`/`actualizada_por`.
+- **Trigger `entidades_guardia`** (before update; versión vigente en `005_archivar_trabajador.sql`): **archivar** (activa → archivada) lo puede hacer admin o trabajador (queda a nombre de quien lo hizo: `archivada_por := auth.uid()`); **restaurar** o tocar una ya archivada, solo admin; nadie puede cambiar `org_id` ni `tipo`; sella `actualizada_en`/`actualizada_por`.
 - **Trigger `documentos_sello`**: sella `actualizado_en`/`actualizado_por`.
 - `clave_cambiada()`: el usuario baja su propio `debe_cambiar_clave`.
 - `bootstrap_admin(email)`: promueve al primer admin; **falla si ya existe uno**; `revoke` a public/anon/authenticated (solo se ejecuta desde el SQL Editor).
@@ -187,7 +194,7 @@ La misma matriz está en `docs/js/permisos.js` (`puede(rol, accion)`) y se prueb
   4. Registra en `importaciones` y devuelve `{nuevas, actualizadas, restauradas, archivadas, documentos}`.
   Si algo falla a mitad, **no queda nada a medias** (test de atomicidad).
 - **`guardar_entidad(p_id, p_org, p_esperada, p_ent jsonb)`** (admin/trabajador): alta (`p_id` null) o edición con **control optimista**: si `actualizada_en ≠ p_esperada` lanza `CONFLICTO` (SQLSTATE 40001). Reemplaza el conjunto de documentos. No edita archivadas.
-- **`archivar_entidad(p_id, p_archivar)`** (solo admin).
+- **`archivar_entidad(p_id, p_archivar)`**: archivar = admin o trabajador; restaurar = solo admin (`005_archivar_trabajador.sql`).
 - **`carga_masiva_documento(p_org, p_entidades uuid[], p_documento, p_requerido, p_vencimiento, p_presentado, p_no_aplica)`** (admin/trabajador, `004_carga_masiva.sql`): aplica un documento con una fecha a varios empleados/vehículos **activos de una organización** en una transacción; crea el documento si falta, actualiza el existente (conserva `obs`), falla entero si alguna entidad no corresponde. Devuelve cuántas se tocaron.
 
 ### 6.4 Edge Function `usuarios-admin` (`supabase/functions/usuarios-admin/`)
@@ -208,7 +215,7 @@ Necesaria porque crear/desactivar usuarios exige la `service_role`, que **jamás
 
 ## 7. Front-end (`docs/`)
 
-Módulos ES nativos (sin bundler para el sitio). Librerías vendorizadas en `docs/vendor/` (sin CDN): `jspdf`, `jspdf-autotable`, `chart.js`, `supabase.js` (+ `591.supabase.js`, chunk lazy), Inter (woff2) y `icons.svg` (sprite Lucide generado con `scripts/build-icons.mjs`).
+Módulos ES nativos (sin bundler para el sitio). Librerías vendorizadas en `docs/vendor/` (sin CDN): `jspdf`, `jspdf-autotable`, `xlsx.mini.min.js` (SheetJS, solo escritura de la copia de seguridad; se carga bajo demanda), `chart.js`, `supabase.js` (+ `591.supabase.js`, chunk lazy), Inter (woff2) y `icons.svg` (sprite Lucide generado con `scripts/build-icons.mjs`).
 
 ### 7.1 Módulos
 | Archivo | Responsabilidad |
@@ -216,7 +223,7 @@ Módulos ES nativos (sin bundler para el sitio). Librerías vendorizadas en `doc
 | `index.html` | Login (`#form-login`), cambio obligatorio de clave (`#form-clave`), shell (sidebar `#nav` dinámico, topbar con búsqueda/organizaciones/alertas/usuario), panel (`#view-panel`) y contenedor genérico `#view-main`. |
 | `app.js` | Arranque, elección de backend, sesión (`entrar`, `salir`), **router por hash** (`#/panel`, `#/entidades/{empleado\|vehiculo\|proveedor}`, `#/importar`, `#/organizaciones`, `#/usuarios`, `#/ajustes`, `#/cuenta`) con guardia por permiso, navegación por rol, popovers, PDF, modo DEV. Define `st.recargar()` (recarga todos los datos y re-renderiza). |
 | `estado.js` | Estado compartido `st` (backend, perfil, datos, filtros, orden, página). `registros()` (cacheado por versión/corte/umbral) convierte entidades activas de organizaciones activas en registros evaluados. `filtrar`, `criticos`, `corte()`, `umbral()`, `aplicarDatos`. |
-| `modelo.js` | `TIPOS`, `claveEntidad`, **`entidadesAFilas`** (BD → filas), **`filasAEntidades`** (Excel → entidades; avisa filas repetidas), **`diffImportacion`** (vista previa), `peorEstado`. |
+| `modelo.js` | `TIPOS`, `CAMPOS_EMPLEADO`, `grupoMostrar`, `textoBusqueda`, `claveEntidad`, **`entidadesAFilas`** (BD → filas), **`filasAEntidades`** (Excel → entidades; avisa filas repetidas), **`diffImportacion`** (vista previa), `peorEstado`. |
 | `rules.js`, `loader.js`, `report.js` | Motor de reglas, lectura de Excel, PDF (ver §2, §3, §7.5). |
 | `permisos.js` | Matriz rol→acciones y `ROLES` (nombres visibles). |
 | `validadores.js` | `cuilValido` (módulo 11 + caso especial AFIP prefijo 23 con 4/9), `dominioValido`/`normalizarDominio`, `EMAIL_RE`, `errorClave`, `generarClave`. |
@@ -226,7 +233,8 @@ Módulos ES nativos (sin bundler para el sitio). Librerías vendorizadas en `doc
 | `ui/modal.js`, `ui/drawer.js` | Diálogos `<dialog>` (`modal`, `confirmar`, `aviso`) y panel lateral deslizante. |
 | `views/panel.js` | Hero de cumplimiento, KPIs por estado, gráficos (Chart.js: vencimientos por semana, estado por organización), “Requieren acción”, cumplimiento por categoría, tabla de detalle con filtros y paginación. |
 | `views/entidades.js` | Lista por tipo (filtros organización/estado, “Ver archivados” para admin, orden, paginación) y **ficha** en drawer. |
-| `views/importar.js` | Importador (ver §8.1). La vista previa compara documento por documento (`diffImportacion › cambios`: fechas que cambian, entidades con/sin cambios). |
+| `views/importar.js` | Importador (ver §8.1) y tarjeta **Copia de seguridad en Excel** (§8.6). La vista previa compara documento por documento (`diffImportacion › cambios`: fechas que cambian, entidades con/sin cambios) y cuenta los empleados cuyos datos propios cambian (`datosCambian`). |
+| `exportar.js` | Copia de seguridad: `construirHojas` (tablas Empleados / Vehículos / Proveedores), `generarExcel(XLSX, hojas)`, `descargarCopia` (carga SheetJS bajo demanda). |
 | `views/masiva.js` | Carga masiva (panel lateral, botón «Carga masiva» en Empleados y Vehículos): empresa + requisito + fecha + selección con buscador → `backend.cargaMasiva`. |
 | `views/admin.js` | Organizaciones, Usuarios (+ matriz de roles), Parámetros, Mi cuenta. |
 | `worker.bundle.js` | Generado (esbuild) desde `src/worker.js` + `loader.js` + `src/limpiar.js` + xlsx + fflate. **No editar a mano**; regenerar con `npm run build`. |
@@ -261,21 +269,23 @@ Diseño “SaaS moderno”, **blanco + azul corporativo** (el usuario rechazó e
 
 ## 8. Flujos funcionales
 
-### 8.1 Importación semanal (admin)
+### 8.1 Importación de Excel (admin) · carga inicial
+Pensada para la **carga inicial** y para sumar empresas nuevas; después los datos se mantienen en el sistema (la importación sigue disponible por si hace falta). La vista previa y la regla «el Excel pisa todo» son las de siempre.
 1. **Importar Excel** → arrastrar uno o varios `.xlsx`. Cada archivo se lee en el worker (`leerExcel`) y se convierte con `filasAEntidades`.
 2. Por archivo: se **sugiere la organización** por coincidencia del nombre (o “Crear «X»” inline). 
 3. **Vista previa** (`diffImportacion` contra lo cargado): nuevas · se actualizan · se restauran · **se archivan** (no vienen en el archivo) · **ediciones manuales que se pisan** (entidades con `actualizada_en` posterior a la última importación de esa organización; si nunca se importó, toda entidad existente cuenta) · avisos de validación. Solo se consideran los **tipos presentes** en el archivo.
 4. Confirmar ⇒ RPC `importar_organizacion` (atómica) ⇒ recarga y resumen.
+La vista previa también cuenta los **empleados cuyos datos propios cambian** (puesto, área, sucursal, fechas, distribuidora). Al importar, `datos` se reemplaza completo (no se mezcla con lo cargado a mano).
 Decisión del usuario: **“el Excel pisa todo”** y **sin historia**: no hay deshacer; lo archivado se recupera, lo editado a mano que el Excel pisa no.
 
 ### 8.2 Edición (admin/trabajador)
-Lista → fila → **ficha** (drawer): datos de la entidad + grilla de documentos (fecha, Pendiente, No aplica, Requerido, Observación, estado calculado **en vivo**) + agregar/quitar documentos (con `datalist` del catálogo). Guardar ⇒ `guardar_entidad`. Validaciones en cliente: nombre obligatorio, CUIL válido (módulo 11) o dominio válido, nombres de documento únicos; duplicados los rechaza el índice único (mensaje “Ya existe un registro…”). **Conflicto**: si otra persona guardó antes, se avisa, se cierra la ficha y se recarga. Revisor: ficha de solo lectura.
+Lista → fila → **ficha** (drawer): datos de la entidad (en empleados, además: **Puesto, Área, Sucursal, Fecha de nacimiento y Fecha de ingreso**; el ingreso no puede ser anterior al nacimiento; el buscador de la lista también busca por puesto y área) + grilla de documentos (fecha, Pendiente, No aplica, Requerido, Observación, estado calculado **en vivo**) + agregar/quitar documentos (con `datalist` del catálogo). Guardar ⇒ `guardar_entidad`. Validaciones en cliente: nombre obligatorio, CUIL válido (módulo 11) o dominio válido, nombres de documento únicos; duplicados los rechaza el índice único (mensaje “Ya existe un registro…”). **Conflicto**: si otra persona guardó antes, se avisa, se cierra la ficha y se recarga. Revisor: ficha de solo lectura.
 
 ### 8.2b Carga masiva (admin/trabajador)
 En Empleados y Vehículos, botón **Carga masiva**: elegir empresa, requisito (catálogo; p. ej. Cuota, Póliza, Capacitación, Entrega EPP) y fecha; marcar a quiénes aplica (buscador, «marcar todos los visibles») y cargar. Muestra la fecha actual de cada uno y avisa a cuántos se les reemplaza. Proveedores no aplica.
 
-### 8.3 Archivado (admin)
-“Archivar” saca la entidad del panel, listas y PDF (recuperable). “Ver archivados” ⇒ **Restaurar** o **Eliminar definitivamente** (único borrado real, no se deshace).
+### 8.3 Archivado (admin y trabajador archivan; solo admin restaura)
+“Archivar” saca la entidad del panel, listas y PDF (recuperable); **lo pueden hacer el administrador y el trabajador** (el aviso le aclara al trabajador que solo un administrador puede restaurarlo). “Ver archivados” (solo admin; decisión del usuario: el trabajador no ve la lista, si archiva algo por error se lo pide al administrador) ⇒ **Restaurar** o **Eliminar definitivamente** (único borrado real, no se deshace).
 
 ### 8.4 Usuarios (admin)
 Crear (nombre, correo, rol, contraseña inicial con generador), cambiar rol, desactivar/activar, restablecer clave. El usuario entra y debe elegir su contraseña. Desactivar banea en Auth y anula todos sus permisos por RLS.
@@ -283,15 +293,22 @@ Crear (nombre, correo, rol, contraseña inicial con generador), cambiar rol, des
 ### 8.5 Parámetros (admin)
 Días de “Por vencer” (1–90), “usar fecha de hoy” o fecha de corte manual. Valen para **todos** (se guardan en `app_settings`).
 
+### 8.6 Copia de seguridad en Excel (admin)
+En **Importar / Copia** (menú Administración), tarjeta «Copia de seguridad en Excel» → **Descargar copia (Excel)**; la idea es hacerlo **una vez por semana** y guardar el archivo. Genera `copia_seguridad_AAAAMMDD.xlsx` con tres hojas simples (fila de encabezado + una fila por registro, con filtro automático):
+- **Empleados**: Empresa, Apellido y nombre, CUIL, Distribuidora, Puesto, Área, Sucursal, Fecha de nacimiento, Fecha de ingreso, **una columna por documento con su fecha de vencimiento** (los del catálogo + los extra), Pendiente de aprobación, Observaciones, Archivado el.
+- **Vehículos**: Empresa, Dominio, Marca y modelo, Lugar de residencia, documentos (VTV, Póliza, Cuota…), Pendiente de aprobación, Observaciones, Archivado el.
+- **Proveedores**: Empresa, Requisito, Documento, columnas de vencimiento, Pendiente de aprobación, Observaciones, Archivado el.
+Son **datos tal cual se cargaron**: fechas reales de Excel (dd/mm/aaaa), «NA» donde el documento no aplica, y **sin estados calculados** (no dice Vencido / Por vencer). Incluye las entidades archivadas (con su fecha de archivo) y todas las empresas. El libro se arma en el navegador con SheetJS (`xlsx.mini.min.js`, cargado solo al pedir la copia). No es un respaldo de la base (usuarios, importaciones, ajustes): es un resguardo de los datos. No hay función de «restaurar desde la copia».
 ---
 
 ## 9. Pruebas
 
-Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **47 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`), **0 fallan**.
+Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **63 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`), **0 fallan**. Esas 3 fijan las cifras del Excel de muestra original (§2.4); con los Excel más nuevos del usuario las cifras y los avisos de fechas (hay dos años mal tipeados) son otros, así que no sirven como verificación con esos archivos.
 
 | Archivo | Qué cubre |
 |---|---|
 | `tests/loader.test.mjs` | Límites del motor de reglas, nombre de empresa, **cifras del Excel de muestra** (§2.4), `limpiarLibro` idéntico al original y rápido. |
+| `tests/exportar.test.mjs` | Copia de seguridad: hojas y columnas, orden, fechas reales de Excel, «NA», pendientes, archivados, sin estados calculados, ida y vuelta del `.xlsx`. |
 | `tests/modelo.test.mjs` | **Paridad** Excel→entidades→filas (358 registros idénticos, sin avisos), conversión de celdas, claves, repetidos, `diffImportacion`, CUIL/dominio/clave, **matriz de permisos**. |
 | `tests/report.test.mjs` | El PDF se genera con sus 4 partes (portada, vencidos, por vencer, pendientes). |
 | `tests/rls.test.mjs` + `tests/sql/stub.sql` | Migraciones reales sobre **PGlite** (Postgres en WASM) con auth/roles simulados: lectura por rol (inactivo y anónimo no ven), escritura directa, no escalada de rol, archivar/eliminar, importación (crea/actualiza/archiva/restaura/atómica/`p_tipos`), `guardar_entidad` (optimista, permisos, duplicados), `bootstrap_admin`. |
@@ -313,7 +330,7 @@ node scripts/build-icons.mjs        # regenera docs/vendor/icons.svg (lista de �
 python3 -m http.server --directory docs 8010   # servir en local (http://localhost:8010/?dev&rol=admin)
 
 # Regenerar el SQL único (tras cambiar migraciones)
-for f in 001_schema 002_rls 003_funciones 004_carga_masiva; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
+for f in 001_schema 002_rls 003_funciones 004_carga_masiva 005_archivar_trabajador; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
 
 # Edge Function (la CLI en modo agente exige --yes explícito del usuario)
 npx supabase login
@@ -347,6 +364,7 @@ npx supabase functions deploy usuarios-admin --no-verify-jwt --yes --remote=<ref
 **Hecho y funcionando**: sitio publicado; tablas, RLS y funciones creadas; función `usuarios-admin` desplegada (responde 403 sin admin); anónimo no ve nada; pruebas locales en verde.
 
 **Pendiente / a verificar**
+- **Ejecutar `005_archivar_trabajador.sql` en el SQL Editor de Supabase** (permite que el trabajador archive; sin esto el servidor sigue rechazándolo). No hace falta nada más para los datos nuevos del empleado: `entidades.datos` ya existía. Los empleados ya cargados quedan sin puesto/área/etc. hasta que se completen en la ficha o se vuelva a importar el Excel (la importación pisa `datos`).
 - Crear el **primer administrador** (`servicios@lcampassi.com`) en Authentication y ejecutar `bootstrap_admin`; desactivar *Allow new users to sign up*; configurar *Site URL / Redirect URLs* con la URL de Pages.
 - **Prueba end-to-end real** con las tres cuentas (admin, trabajador, revisor), importación del Excel, edición, archivado, PDF.
 - **Rotar** la `sb_secret_…` expuesta del proyecto anterior (§6.5).

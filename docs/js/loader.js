@@ -1,7 +1,14 @@
 // Ingesta de los Excel SICOP: detecta hojas/cabeceras y produce filas de documentos.
-import { evaluar, esPendiente, UMBRAL_DEFECTO } from "./rules.js";
+import { evaluar, esPendiente, parsearFecha, UMBRAL_DEFECTO } from "./rules.js";
 
 export const EMPLEADOS = "Empleados", PROVEEDORES = "Proveedores", VEHICULOS = "Vehículos";
+/**
+ * Versión del lector de Excel. El lector corre en un Web Worker (js/worker.bundle.js) que el navegador puede conservar en caché
+ * aunque se recargue la página: la página compara esta versión con la que informa el worker y no importa si no coinciden
+ * (un lector viejo cargaría los empleados sin los datos nuevos y la importación pisaría lo ya cargado).
+ * SUBIRLA cada vez que cambie lo que produce leerExcel, y correr `npm run build`.
+ */
+export const VERSION_LECTOR = 2;
 
 // [nombre mostrado, encabezados normalizados aceptados, requerido]
 // Manual de seguridad, RA-4, Anexo V y Recibo de sueldo ya no son requeridos
@@ -20,6 +27,11 @@ export const DOMINIO_RE = /^([A-Z]{2}\d{3}[A-Z]{2}|[A-Z]{3}\d{3})$/;
 export const norm = (t) => t == null ? "" :
   String(t).normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 const txt = (v) => v == null ? "" : String(v).replace(/\s+/g, " ").trim();
+/** Celda de fecha (Date o texto) -> "YYYY-MM-DD", o null si está vacía o no es una fecha válida. */
+const fechaIso = (v) => {
+  const d = v instanceof Date ? v : typeof v === "string" ? parsearFecha(v) : null;
+  return d && !isNaN(d) && d.getUTCFullYear() >= 1900 && d.getUTCFullYear() <= 2100 ? d.toISOString().slice(0, 10) : null;
+};
 
 export function nombreEmpresa(archivo) {
   const stem = archivo.replace(/\.[^.]+$/, "");
@@ -29,7 +41,10 @@ export function nombreEmpresa(archivo) {
 function celda(XLSX, c) {
   if (!c) return null;
   if (c.t === "n") {
-    if (c.z && XLSX.SSF.is_date(c.z)) { const p = XLSX.SSF.parse_date_code(c.v); return new Date(Date.UTC(p.y, p.m - 1, p.d)); }
+    if (c.z && XLSX.SSF.is_date(c.z)) {
+      const p = XLSX.SSF.parse_date_code(c.v);   // null si el número no es una fecha posible (p. ej. 6697938 tipeado en una celda con formato fecha)
+      return p ? new Date(Date.UTC(p.y, p.m - 1, p.d)) : c.v;   // se devuelve el número tal cual: el motor lo marca como «Dato inválido»
+    }
     return c.v;
   }
   if (c.t === "s") return c.v;
@@ -83,6 +98,10 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
     if (!(cAp && docs.length)) avisos.push("Empleados: faltan columnas clave (Apellido / documentos).");
     else {
       const cDis = col(cab, "distribuidora"), cSuc = col(cab, "sucursal"), vistos = {};
+      // Datos propios del empleado (se guardan en entidades.datos): Puesto, Área, Sucursal, Fecha de Nac., Fecha de alta (= ingreso).
+      const cPue = col(cab, "puesto"), cAre = col(cab, "area"),
+        cNac = col(cab, "fecha de nac.", "fecha de nac", "fecha de nacimiento", "fecha nac.", "fecha nac"),
+        cIng = col(cab, "fecha de alta", "fecha de ingreso", "fecha ingreso");
       h.filas.forEach((f, i) => {
         const n = i + 2, ap = txt(f[cAp - 1]);
         if (!ap) return;
@@ -91,8 +110,16 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
         cuil = typeof cuil === "number" ? String(Math.trunc(cuil)) : txt(cuil);
         if (cuil && !/^\d{11}$/.test(cuil)) avisos.push(`Empleados fila ${n}: CUIL inválido ('${cuil}').`);
         if (cuil) { if (vistos[cuil]) avisos.push(`Empleados fila ${n}: CUIL duplicado con fila ${vistos[cuil]}.`); vistos[cuil] = n; }
-        const base = { empresa, categoria: EMPLEADOS,
-          subgrupo: [cDis ? txt(f[cDis - 1]) : "", cSuc ? txt(f[cSuc - 1]) : ""].filter(Boolean).join(" / "),
+        const fecha = (c, etiqueta) => {
+          const v = c ? f[c - 1] : null, iso = fechaIso(v);
+          if (c && v != null && txt(v) && !iso) avisos.push(`Empleados fila ${n}: ${etiqueta} no es una fecha válida ('${txt(v)}').`);
+          return iso;
+        };
+        const datos = Object.fromEntries(Object.entries({
+          puesto: cPue ? txt(f[cPue - 1]) : "", area: cAre ? txt(f[cAre - 1]) : "", sucursal: cSuc ? txt(f[cSuc - 1]) : "",
+          fecha_nacimiento: fecha(cNac, "la fecha de nacimiento"), fecha_ingreso: fecha(cIng, "la fecha de alta"),
+        }).filter(([, v]) => v));
+        const base = { empresa, categoria: EMPLEADOS, subgrupo: cDis ? txt(f[cDis - 1]) : "", datos,
           entidad: `${ap} ${cNo ? txt(f[cNo - 1]) : ""}`.trim(), id: cuil };
         filas.push(...items(f, docs, cols, base));
       });

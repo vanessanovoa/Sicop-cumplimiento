@@ -17,6 +17,10 @@ En **SQL Editor** ejecutá, **en este orden y uno por vez**, el contenido de:
 1. `supabase/migrations/001_schema.sql`
 2. `supabase/migrations/002_rls.sql`
 3. `supabase/migrations/003_funciones.sql`
+4. `supabase/migrations/004_carga_masiva.sql`
+5. `supabase/migrations/005_archivar_trabajador.sql`
+
+(O pegá de una sola vez `supabase/instalar-todo.sql`, que es la suma de todos, en una base nueva. Si la base ya existe, ejecutá solo los que falten.)
 
 Cada uno debe terminar con *Success*. Los permisos (quién puede ver, editar, archivar, importar) se aplican **en la base de datos** (RLS), no solo en la pantalla.
 
@@ -49,24 +53,27 @@ supabase functions deploy usuarios-admin
 3. Publicá la carpeta `docs/` (GitHub Pages con la rama `main` y carpeta `/docs`, u otro hosting estático).
 4. En **Authentication → URL Configuration** poné la URL del sitio como *Site URL*.
 
-## 7. Uso semanal
+## 7. Uso
 1. El administrador ingresa → **Organizaciones**: crea las empresas (una sola vez).
-2. Cada lunes: **Importar Excel** → arrastra los archivos → elige la organización de cada uno → revisa el resumen → *Importar*.
-   El Excel **reemplaza** los datos de esa organización (solo de las hojas que trae). Lo que ya no figura se **archiva** (recuperable). Si alguien editó a mano desde la última carga, el resumen lo advierte antes de confirmar.
-3. Entre cargas: **Empleados / Vehículos / Proveedores** → clic en una fila para editar fechas y marcas, o *Agregar*.
-4. Los jefes (rol *Revisor*) ven el panel y descargan el PDF.
+2. **Carga inicial**: **Importar / Copia** → arrastra los Excel → elige la organización de cada uno → revisa el resumen → *Importar*. Se cargan los documentos y, de la hoja Empleados, también Puesto, Área, Sucursal, Fecha de nacimiento y Fecha de alta (ingreso).
+   El Excel **reemplaza** los datos de esa organización (solo de las hojas que trae). Lo que ya no figura se **archiva** (recuperable). Después de la carga inicial **los datos se mantienen en el sistema** y no se vuelven a importar Excel (queda disponible por si hace falta).
+3. Día a día: **Empleados / Vehículos / Proveedores** → clic en una fila para editar fechas, marcas y datos del empleado, *Agregar*, *Archivar* o usar la **Carga masiva** (una fecha para varios).
+4. **Una vez por semana** el administrador descarga la **copia de seguridad**: **Importar / Copia → Descargar copia (Excel)** (tablas simples con los datos y las fechas, sin estados) y guarda el archivo.
+5. Los jefes (rol *Revisor*) ven el panel y descargan el PDF.
 
 ### Roles
 | | Administrador | Trabajador | Revisor |
 |---|:-:|:-:|:-:|
 | Ver panel y descargar PDF | ✔ | ✔ | ✔ |
 | Editar y agregar entidades | ✔ | ✔ | — |
-| Archivar, restaurar, eliminar | ✔ | — | — |
-| Importar Excel, organizaciones, parámetros, usuarios | ✔ | — | — |
+| Carga masiva de un requisito | ✔ | ✔ | — |
+| Archivar | ✔ | ✔ | — |
+| Restaurar, ver archivados, eliminar definitivamente | ✔ | — | — |
+| Importar Excel, copia de seguridad, organizaciones, parámetros, usuarios | ✔ | — | — |
 
 ## Seguridad y límites a tener presentes
 - Las contraseñas iniciales las define el administrador; cada persona **debe cambiarla** en su primer ingreso. Sin servidor de correo (SMTP) propio no hay “olvidé mi contraseña”: el administrador la restablece desde **Usuarios**.
-- No hay historial de cambios: la importación semanal pisa las ediciones manuales de esa organización (se avisa antes). Lo archivado se recupera; lo eliminado definitivamente, no.
+- No hay historial de cambios: una importación de Excel pisa las ediciones manuales de esa organización (se avisa antes). Lo archivado se recupera; lo eliminado definitivamente, no.
 - El archivo Excel original contiene una hoja `sicop` con credenciales: **no se sube** (la app solo lee Empleados, Vehículos y Proveedores). Igualmente no guardes el Excel en el repositorio (`.gitignore` ya lo excluye).
 - Revisá con quien corresponda en la empresa el tratamiento de datos personales (CUIL completos visibles para todos los roles, por decisión del negocio).
 
@@ -75,7 +82,7 @@ supabase functions deploy usuarios-admin
 2. Crear una organización e importar el Excel de muestra: debe verse el panel con datos.
 3. Crear un usuario *Revisor* y otro *Trabajador*; ingresar con cada uno en otra ventana privada: debe pedir cambio de contraseña.
 4. Con el *Revisor*: solo lectura y PDF, sin botones de edición ni menú de administración.
-5. Con el *Trabajador*: puede editar y agregar, no ve *Archivar* ni *Importar*.
+5. Con el *Trabajador*: puede editar, agregar y *Archivar*, pero no ve *Restaurar*, *Ver archivados* ni *Importar*.
 6. Desactivar a un usuario desde **Usuarios**: su sesión deja de ver datos.
 
 ## Probar sin Supabase (solo en tu computadora)

@@ -2,7 +2,7 @@
 import { fmtFecha } from "../rules.js";
 import { esc, ico, toast, conBoton } from "../util.js";
 import { st, orgNombre, orgsActivas } from "../estado.js";
-import { TIPOS } from "../modelo.js";
+import { TIPOS, textoBusqueda } from "../modelo.js";
 import { abrirDrawer, cerrarDrawer } from "../ui/drawer.js";
 import { confirmar } from "../ui/modal.js";
 
@@ -24,21 +24,21 @@ export function abrirCargaMasiva(tipo, orgInicial = "") {
     </div>
     <div class="card-head wrap"><b>4. Elegí los ${esc(T.plural.toLowerCase())}</b>
       <div class="acciones"><button class="btn" type="button" id="m-todos">Marcar todos los visibles</button><button class="btn" type="button" id="m-ninguno">Quitar marcas</button></div></div>
-    <div class="filtros-form"><input id="m-buscar" type="search" aria-label="Buscar" placeholder="Buscar por ${esc(T.nombreEtiqueta.toLowerCase())}, ${esc(T.idEtiqueta.toLowerCase())} o ${esc(T.grupoEtiqueta.toLowerCase())}…"></div>
+    <div class="filtros-form"><input id="m-buscar" type="search" aria-label="Buscar" placeholder="Buscar por ${esc(T.nombreEtiqueta.toLowerCase())}, ${esc(T.idEtiqueta.toLowerCase())} o ${esc(T.grupoEtiqueta.toLowerCase())}${T.sucursalEtiqueta ? ` o ${esc(T.sucursalEtiqueta.toLowerCase())}` : ""}…"></div>
     <div id="m-lista"></div>
     <div class="drawer-foot"><span id="m-cuenta" class="muted"></span><span style="flex:1"></span>
       <button class="btn" type="button" id="m-cancelar">Cancelar</button><button class="btn primary" type="button" id="m-cargar">${ico("check", "sm")}Cargar a los seleccionados</button></div>` });
 
   const $m = (s) => dr.cuerpo.querySelector(s);
   const delOrg = () => st.datos.entidades.filter((e) => e.org_id === por.org && e.tipo === tipo && !e.archivada_en);
-  const filas = () => delOrg().filter((e) => { const t = por.texto.trim().toLowerCase(); return !t || `${e.etiqueta} ${idMostrar(e)} ${e.subgrupo}`.toLowerCase().includes(t); }).sort((a, b) => a.etiqueta.localeCompare(b.etiqueta));
+  const filas = () => delOrg().filter((e) => { const t = por.texto.trim().toLowerCase(); return !t || textoBusqueda(e).includes(t); }).sort((a, b) => a.etiqueta.localeCompare(b.etiqueta));
   const cuenta = () => { $m("#m-cuenta").textContent = `${por.sel.size} seleccionados · ${filas().length} visibles de ${delOrg().length}`; $m("#m-cargar").disabled = !por.sel.size; };
   const pintar = () => {
     const lista = filas();
-    $m("#m-lista").innerHTML = lista.length ? `<div class="tabla-wrap"><table class="ent"><thead><tr><th></th><th>${esc(T.idEtiqueta)}</th><th>${esc(T.nombreEtiqueta)}</th><th>${esc(T.grupoEtiqueta)}</th><th>«${esc(por.requisito)}» hoy</th></tr></thead><tbody>${lista.map((e) => {
+    $m("#m-lista").innerHTML = lista.length ? `<div class="tabla-wrap"><table class="ent"><thead><tr><th></th><th>${esc(T.idEtiqueta)}</th><th>${esc(T.nombreEtiqueta)}</th><th>${esc(T.grupoEtiqueta)}</th>${T.sucursalEtiqueta ? `<th>${esc(T.sucursalEtiqueta)}</th>` : ""}<th>«${esc(por.requisito)}» hoy</th></tr></thead><tbody>${lista.map((e) => {
       const d = e.documentos?.find((x) => x.nombre === por.requisito);
       const hoy = !d ? '<span class="muted">No lo tiene</span>' : d.no_aplica ? "No aplica" : d.vencimiento ? fmtIso(d.vencimiento) : '<span class="muted">Sin fecha</span>';
-      return `<tr><td><input type="checkbox" data-id="${e.id}" aria-label="Elegir ${esc(idMostrar(e) || e.etiqueta)}"${por.sel.has(e.id) ? " checked" : ""}></td><td><b>${esc(idMostrar(e)) || "—"}</b></td><td>${esc(e.etiqueta)}</td><td>${esc(e.subgrupo) || "—"}</td><td>${hoy}</td></tr>`;
+      return `<tr><td><input type="checkbox" data-id="${e.id}" aria-label="Elegir ${esc(idMostrar(e) || e.etiqueta)}"${por.sel.has(e.id) ? " checked" : ""}></td><td><b>${esc(idMostrar(e)) || "—"}</b></td><td>${esc(e.etiqueta)}</td><td>${esc(e.subgrupo) || "—"}</td>${T.sucursalEtiqueta ? `<td>${esc(e.datos?.sucursal) || "—"}</td>` : ""}<td>${hoy}</td></tr>`;
     }).join("")}</tbody></table></div>` : `<p class="muted">${esc(orgNombre(por.org))} no tiene ${esc(T.plural.toLowerCase())} activos.</p>`;
     dr.cuerpo.querySelectorAll("[data-id]").forEach((c) => c.addEventListener("change", () => { c.checked ? por.sel.add(c.dataset.id) : por.sel.delete(c.dataset.id); cuenta(); }));
     cuenta();

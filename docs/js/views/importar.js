@@ -1,16 +1,24 @@
 // Importación semanal de Excel (solo administrador): el archivo reemplaza los datos de la organización elegida.
-import { nombreEmpresa, norm } from "../loader.js";
+import { nombreEmpresa, norm, VERSION_LECTOR } from "../loader.js";
 import { $, esc, ico, toast, conBoton } from "../util.js";
-import { st, orgsActivas, orgNombre } from "../estado.js";
+import { st, orgsActivas, orgNombre, hayDatos } from "../estado.js";
+import { puede } from "../permisos.js";
+import { descargarCopia } from "../exportar.js";
 import { filasAEntidades, diffImportacion, TIPOS } from "../modelo.js";
 import { confirmar, modal, valor } from "../ui/modal.js";
 
 const archivos = [];                       // estado que sobrevive a los re-renders
 let seq = 0, worker, esperando = new Map();
+const MSG_LECTOR_VIEJO = "El navegador conservó una versión vieja del lector de Excel y no se importó nada. Cerrá esta pestaña, abrí el sitio de nuevo (Ctrl+Shift+R) y volvé a elegir el archivo.";
 function parsear(buffer, nombre) {
   if (!worker) {
-    worker = new Worker("js/worker.bundle.js");
-    worker.onmessage = (e) => { const p = esperando.get(e.data.id); esperando.delete(e.data.id); e.data.ok ? p.resolve(e.data) : p.reject(new Error(e.data.error)); };
+    worker = new Worker(`js/worker.bundle.js?v=${VERSION_LECTOR}`);   // ?v= obliga al navegador a bajar el lector nuevo y no el guardado en caché
+    worker.onmessage = (e) => {
+      const p = esperando.get(e.data.id); esperando.delete(e.data.id);
+      if (!e.data.ok) return p.reject(new Error(e.data.error));
+      if (e.data.version !== VERSION_LECTOR) return p.reject(new Error(MSG_LECTOR_VIEJO));
+      p.resolve(e.data);
+    };
   }
   return new Promise((resolve, reject) => { const id = ++seq; esperando.set(id, { resolve, reject }); worker.postMessage({ id, buffer, nombre, empresa: "" }, [buffer]); });
 }
@@ -41,13 +49,16 @@ export async function procesar(lista, redo) {
 export function renderImportar(cont) {
   recargarVista = () => renderImportar(cont);
   const orgs = orgsActivas();
-  cont.innerHTML = `<div class="card"><div class="card-head"><div><h2>Importar Excel semanal</h2>
-      <p class="muted">Cada archivo <b>reemplaza</b> los datos de la organización que elijas (solo las hojas que trae). Antes de confirmar verás un resumen de los cambios.</p></div></div>
+  cont.innerHTML = `<div class="card"><div class="card-head"><div><h2>Importar Excel</h2>
+      <p class="muted">Pensado para la <b>carga inicial</b> (o para cargar una empresa nueva): después los datos se mantienen en el sistema. Cada archivo <b>reemplaza</b> los datos de la organización que elijas (solo las hojas que trae). Antes de confirmar verás un resumen de los cambios.</p></div></div>
     ${orgs.length ? "" : `<div class="banner warn">${ico("circle-alert", "sm")}Todavía no hay organizaciones. Creá una en <a href="#/organizaciones">Organizaciones</a> antes de importar.</div>`}
     <label id="drop" class="drop" for="archivos" tabindex="0">${ico("upload", "xl")}<b>Arrastrá los Excel acá o hacé clic para elegirlos</b>
       <span class="muted">Formato .xlsx · podés seleccionar varios a la vez · se procesan en tu navegador</span>
       <input id="archivos" type="file" accept=".xlsx,.xlsm" multiple hidden></label>
-    <div id="imp-lista" class="imp-lista">${archivos.map(cardArchivo).join("") || '<p class="muted">Todavía no elegiste archivos.</p>'}</div></div>`;
+    <div id="imp-lista" class="imp-lista">${archivos.map(cardArchivo).join("") || '<p class="muted">Todavía no elegiste archivos.</p>'}</div></div>
+    ${puede(st.perfil.rol, "exportar") ? `<div class="card"><div class="card-head wrap"><div><h2>Copia de seguridad en Excel</h2>
+      <p class="muted">Descargá todos los datos cargados (empleados, vehículos y proveedores de todas las empresas) en tablas simples, con la fecha de cada documento y los datos de cada empleado (puesto, área, sucursal, fecha de nacimiento y de ingreso). Se recomienda hacerlo <b>una vez por semana</b> y guardar el archivo como resguardo.</p></div>
+      <div class="acciones"><button class="btn primary" id="exp-copia"${hayDatos() ? "" : " disabled"}>${ico("download", "sm")}Descargar copia (Excel)</button></div></div></div>` : ""}`;
 
   const drop = cont.querySelector("#drop"), redo = recargarVista;
   cont.querySelector("#archivos").onchange = (e) => { procesar(e.target.files, redo); e.target.value = ""; };
@@ -56,6 +67,10 @@ export function renderImportar(cont) {
   drop.addEventListener("drop", (e) => procesar(e.dataTransfer.files, redo));
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cont.querySelector("#archivos").click(); } });
 
+  cont.querySelector("#exp-copia")?.addEventListener("click", (ev) => conBoton(ev.currentTarget, async () => {
+    const n = await descargarCopia(st.datos.entidades, st.datos.tipos, orgNombre);
+    toast(`Copia de seguridad descargada: ${n} registro(s).`);
+  }));
   cont.querySelectorAll("[data-id]").forEach((el) => {
     const a = archivos.find((x) => x.id === +el.dataset.id);
     el.querySelector("select")?.addEventListener("change", (e) => { a.orgId = e.target.value; redo(); });
@@ -98,7 +113,8 @@ function cardArchivo(a) {
       <div class="${d.archivadas ? "warn" : ""}"><b>${d.archivadas}</b><span>Se archivan (no vienen en el archivo)</span></div>
       <div class="${d.ediciones.length ? "warn" : ""}"><b>${d.ediciones.length}</b><span>Ediciones manuales que se pisan</span></div></div>
       <div class="imp-stats"><div><b>${d.cambios.filter((c) => c.tipo === "fecha").length}</b><span>Fechas que cambian</span></div>
-      <div><b>${d.conCambios}</b><span>Entidades con cambios</span></div><div><b>${d.sinCambios}</b><span>Entidades sin cambios</span></div></div>
+      <div><b>${d.conCambios}</b><span>Entidades con cambios</span></div><div><b>${d.sinCambios}</b><span>Entidades sin cambios</span></div>
+      <div><b>${d.datosCambian}</b><span>Empleados con datos que cambian (puesto, área, fechas…)</span></div></div>
       ${detalleCambios(d.cambios)}
       ${d.ediciones.length ? `<p class="imp-warn">${ico("circle-alert", "sm")}Editadas a mano desde la última importación: ${esc(d.ediciones.slice(0, 6).join(", "))}${d.ediciones.length > 6 ? ` y ${d.ediciones.length - 6} más` : ""}.</p>` : ""}
       <div class="imp-acc"><button class="btn primary" data-importar>${ico("upload", "sm")}Importar en ${esc(orgNombre(a.orgId))}</button></div>`
@@ -118,7 +134,8 @@ async function confirmarImportacion(a, btn, redo) {
   const aviso = d.ediciones.length ? `<p class="imp-warn">${ico("circle-alert", "sm")}<b>${d.ediciones.length}</b> entidad(es) fueron editadas a mano después de la última importación y esos cambios <b>se perderán</b>.</p>` : "";
   const ok = await confirmar("Confirmar importación", `<p>Se reemplazarán los datos de <b>${esc(orgNombre(a.orgId))}</b> (${esc(a.tipos.map((t) => TIPOS[t].plural).join(", "))}) con el contenido de <b>${esc(a.nombre)}</b>:</p>
     <ul><li>${d.nuevas} nuevas · ${d.actualizadas} actualizadas · ${d.restauradas} restauradas</li><li>${d.archivadas} se archivan (recuperables)</li>
-    <li>${nFechas} fecha(s) cambian en ${d.conCambios} entidad(es); ${d.sinCambios} no tienen cambios</li></ul>${aviso}`, "Importar");
+    <li>${nFechas} fecha(s) cambian en ${d.conCambios} entidad(es); ${d.sinCambios} no tienen cambios</li>
+    ${d.datosCambian ? `<li>${d.datosCambian} empleado(s) cambian datos propios (puesto, área, sucursal, fechas de nacimiento o ingreso)</li>` : ""}</ul>${aviso}`, "Importar");
   if (!ok) return;
   await conBoton(btn, async () => {
     const r = await st.backend.importar(a.orgId, a.entidades, a.nombre, a.tipos);

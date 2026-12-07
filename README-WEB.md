@@ -15,7 +15,7 @@ docs/                    sitio publicable (GitHub Pages: rama main, carpeta /doc
   js/modelo.js           entidades <-> filas del Excel, vista previa de importación
   js/backend/            supabase.js (real) y memoria.js (solo ?dev en localhost)
   js/views/              panel, entidades (listas + ficha), importar, administración
-supabase/migrations/     001 esquema · 002 permisos (RLS) · 003 importar / guardar / archivar
+supabase/migrations/     001 esquema · 002 permisos (RLS) · 003 importar / guardar / archivar · 004 carga masiva · 005 archivar también el trabajador
 supabase/functions/usuarios-admin/   alta y gestión de usuarios (solo administradores)
 tests/                   pruebas automáticas
 ```

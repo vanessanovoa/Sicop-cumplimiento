@@ -2,11 +2,22 @@
 import { esPendiente, parsearFecha } from "./rules.js";
 import { norm } from "./loader.js";
 
+// grupoEtiqueta = campo `subgrupo` (en empleados, la distribuidora). sucursalEtiqueta: solo empleados, la sucursal va aparte (`datos.sucursal`).
 export const TIPOS = {
-  empleado:  { categoria: "Empleados",   singular: "Empleado",  plural: "Empleados",   idEtiqueta: "CUIL",    nombreEtiqueta: "Apellido y nombre", grupoEtiqueta: "Distribuidora / Sucursal" },
+  empleado:  { categoria: "Empleados",   singular: "Empleado",  plural: "Empleados",   idEtiqueta: "CUIL",    nombreEtiqueta: "Apellido y nombre", grupoEtiqueta: "Distribuidora", sucursalEtiqueta: "Sucursal" },
   vehiculo:  { categoria: "Vehículos",   singular: "Vehículo",  plural: "Vehículos",   idEtiqueta: "Dominio", nombreEtiqueta: "Marca y modelo",    grupoEtiqueta: "Lugar de residencia" },
   proveedor: { categoria: "Proveedores", singular: "Requisito", plural: "Proveedores", idEtiqueta: "",        nombreEtiqueta: "Documento",         grupoEtiqueta: "Requisito" },
 };
+/** Datos propios del empleado que se guardan en `entidades.datos` (vienen de las columnas Puesto, Area, Sucursal, Fecha de Nac. y Fecha de alta del Excel). */
+export const CAMPOS_EMPLEADO = [
+  { k: "puesto", etiqueta: "Puesto", tipo: "text" },
+  { k: "area", etiqueta: "Área", tipo: "text" },
+  { k: "sucursal", etiqueta: "Sucursal", tipo: "text" },
+  { k: "fecha_nacimiento", etiqueta: "Fecha de nacimiento", tipo: "date" },
+  { k: "fecha_ingreso", etiqueta: "Fecha de ingreso", tipo: "date" },
+];
+/** Texto en el que busca el buscador de las listas. */
+export const textoBusqueda = (e) => `${e.etiqueta} ${e.tipo === "proveedor" || String(e.identificador).startsWith("~") ? "" : e.identificador} ${e.subgrupo ?? ""} ${e.datos?.sucursal ?? ""} ${e.datos?.puesto ?? ""} ${e.datos?.area ?? ""}`.toLowerCase();
 export const TIPO_DE_CATEGORIA = Object.fromEntries(Object.entries(TIPOS).map(([t, v]) => [v.categoria, t]));
 const NA = new Set(["na", "n/a", "n.a.", "no aplica", "-", "--"]);
 
@@ -42,7 +53,7 @@ export function filasAEntidades(filas) {
     const k = `${tipo}|${identificador}`;
     let e = mapa.get(k);
     if (!e) {
-      e = { tipo, etiqueta: f.entidad, identificador, subgrupo: f.subgrupo || "", datos: {}, documentos: [] };
+      e = { tipo, etiqueta: f.entidad, identificador, subgrupo: f.subgrupo || "", datos: { ...(f.datos || {}) }, documentos: [] };
       mapa.set(k, e);
     } else if (e.documentos.some((d) => d.nombre === f.documento)) {
       avisos.push(`${TIPOS[tipo].singular} repetido en el archivo (${f.entidad}): se usa la última fila.`);
@@ -79,6 +90,13 @@ function cambiosDocumentos(e, n) {
   return out;
 }
 
+/** ¿Cambian los datos propios del empleado (distribuidora, puesto, área, sucursal, fechas) al importar `n` sobre `e`? */
+function cambianDatos(e, n) {
+  if (e.tipo !== "empleado") return false;
+  const v = (x) => x ?? "";
+  return v(e.subgrupo) !== v(n.subgrupo) || CAMPOS_EMPLEADO.some((c) => v(e.datos?.[c.k]) !== v(n.datos?.[c.k]));
+}
+
 /**
  * Vista previa de importar `nuevas` sobre `existentes` (entidades de UNA organización, activas y archivadas).
  * Solo se pisan los tipos presentes en el archivo. `ultima` = ISO de la última importación de esa organización (o null).
@@ -89,8 +107,9 @@ export function diffImportacion(nuevas, existentes, ultima) {
   const vistas = new Set();
   // cambios: diferencias documento por documento en las entidades que ya existen (activas).
   // Cada una: {entidad, documento, tipo: "fecha"|"marca"|"nuevo"|"quitado", antes, despues}
+  // datosCambian: cuántos empleados activos cambian algún dato propio (distribuidora, puesto, área, sucursal, fechas).
   const r = { tipos, nuevas: 0, actualizadas: 0, restauradas: 0, archivadas: 0, ediciones: [], total: nuevas.length,
-    cambios: [], conCambios: 0, sinCambios: 0 };
+    cambios: [], conCambios: 0, sinCambios: 0, datosCambian: 0 };
   const editada = (e) => !ultima || new Date(e.actualizada_en) > new Date(ultima);
   for (const n of nuevas) {
     const k = `${n.tipo}|${n.identificador}`, e = porClave.get(k);
@@ -99,9 +118,10 @@ export function diffImportacion(nuevas, existentes, ultima) {
     else if (e.archivada_en) r.restauradas++;
     else {
       r.actualizadas++; if (editada(e)) r.ediciones.push(e.etiqueta);
-      const cs = cambiosDocumentos(e, n);
+      const cs = cambiosDocumentos(e, n), dt = cambianDatos(e, n);
       r.cambios.push(...cs);
-      cs.length ? r.conCambios++ : r.sinCambios++;
+      if (dt) r.datosCambian++;
+      cs.length || dt ? r.conCambios++ : r.sinCambios++;
     }
   }
   for (const e of existentes) {

@@ -89,6 +89,24 @@ test("diffImportacion: compara fechas documento por documento", () => {
   assert.deepEqual([r.conCambios, r.sinCambios], [1, 1]);
 });
 
+test("datos del empleado: viajan del Excel a la entidad y la importación avisa cuáles cambian", () => {
+  const datos = { puesto: "Chofer", area: "Logística", sucursal: "Rosario", fecha_nacimiento: "1990-05-17", fecha_ingreso: "2020-03-02" };
+  const fila = (doc, extra = {}) => ({ empresa: "E", categoria: "Empleados", subgrupo: "Dist", entidad: "Ana", id: "20111111112", documento: doc, valor: null, flag: false, requerido: true, datos, ...extra });
+  const { entidades } = filasAEntidades([fila("DNI"), fila("Apto médico")]);
+  assert.deepEqual(entidades[0].datos, datos);
+  assert.notEqual(entidades[0].datos, datos, "se copia, no se comparte la referencia");
+  assert.deepEqual(filasAEntidades([fila("DNI", { datos: undefined })]).entidades[0].datos, {}, "filas sin datos (vehículos, proveedores, otros orígenes)");
+
+  const ex = (id, extra) => ({ tipo: "empleado", identificador: id, etiqueta: `E-${id}`, subgrupo: "Dist", datos: { ...datos }, archivada_en: null, actualizada_en: "2026-10-01T00:00:00Z", documentos: [], ...extra });
+  const nuevo = (id, d, subgrupo = "Dist") => ({ tipo: "empleado", identificador: id, etiqueta: `E-${id}`, subgrupo, datos: d, documentos: [] });
+  const existentes = [ex("1"), ex("2"), ex("3", { datos: {} }), ex("4")];
+  const nuevas = [nuevo("1", { ...datos }), nuevo("2", { ...datos, puesto: "Supervisor" }), nuevo("3", { ...datos }), nuevo("4", { ...datos }, "Otra distribuidora")];
+  const r = diffImportacion(nuevas, existentes, null);
+  assert.equal(r.datosCambian, 3, "puesto distinto, datos que antes no estaban y distribuidora distinta");
+  assert.deepEqual([r.conCambios, r.sinCambios], [3, 1]);
+  assert.equal(r.cambios.length, 0, "no hay diferencias de documentos");
+});
+
 test("CUIL con dígito verificador y dominios", () => {
   assert.equal(cuilValido("20111111112"), true);
   assert.equal(cuilValido("20111111113"), false);
@@ -105,7 +123,7 @@ test("CUIL con dígito verificador y dominios", () => {
 test("matriz de permisos por rol", () => {
   const esperado = {
     admin: ACCIONES,
-    trabajador: ["ver", "pdf", "editarEntidad", "agregarEntidad", "cargaMasiva"],
+    trabajador: ["ver", "pdf", "editarEntidad", "agregarEntidad", "cargaMasiva", "archivarEntidad"],   // archiva, pero no restaura ni elimina
     revisor: ["ver", "pdf"],
   };
   for (const [rol, lista] of Object.entries(esperado))

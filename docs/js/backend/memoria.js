@@ -63,8 +63,10 @@ export function crearBackendMemoria(sem = {}) {
       return ents.length;
     },
     async archivar(id, archivar) {
-      if (!puede(rol(), "archivarEntidad")) denegar();
-      const e = entidad(id); e.archivada_en = archivar ? ahora() : null; e.archivada_por = archivar ? perfil.user_id : null; e.actualizada_en = ahora();
+      const e = entidad(id);
+      // Archivar una activa: admin o trabajador. Restaurar (o tocar una ya archivada): solo admin.
+      if (!puede(rol(), archivar && !e?.archivada_en ? "archivarEntidad" : "restaurarEntidad")) denegar();
+      e.archivada_en = archivar ? ahora() : null; e.archivada_por = archivar ? perfil.user_id : null; e.actualizada_en = ahora();
     },
     async eliminar(id) {
       if (!puede(rol(), "eliminarEntidad")) denegar();

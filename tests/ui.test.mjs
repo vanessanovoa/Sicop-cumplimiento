@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { JSDOM } from "jsdom";
+import XLSX from "xlsx";
 
 const dom = new JSDOM(fs.readFileSync(new URL("../docs/index.html", import.meta.url), "utf8").replace(/<script[\s\S]*?<\/script>/g, ""), { url: "http://localhost/", pretendToBeVisual: true });
 const w = dom.window;
@@ -16,6 +17,7 @@ const { crearBackendMemoria } = await import("../docs/js/backend/memoria.js");
 const { renderEntidades, abrirFicha } = await import("../docs/js/views/entidades.js");
 const { renderOrganizaciones, renderUsuarios, renderAjustes } = await import("../docs/js/views/admin.js");
 const { cerrarDrawer } = await import("../docs/js/ui/drawer.js");
+const { renderImportar, procesar } = await import("../docs/js/views/importar.js");
 
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const q = (s, r = document) => r.querySelector(s);
@@ -65,7 +67,7 @@ test("ficha: el revisor no puede editar ni guardar", async () => {
 
 test("ficha: trabajador edita la fecha, el estado se recalcula y se guarda", async () => {
   const { ent } = await montar("trabajador"); abrirFicha("empleado", st.datos.entidades[0]);
-  assert.equal(q("#f-archivar"), null, "trabajador no archiva");
+  assert.ok(q("#f-archivar"), "el trabajador sí puede archivar");
   assert.match(q(".est").textContent, /Vencido/);
   poner(q("[name=vencimiento]"), "2099-01-01");
   assert.match(q(".est").textContent, /Al día/, "recalcula en vivo");
@@ -129,14 +131,32 @@ test("admin: archiva, ve archivados, restaura y elimina definitivamente", async 
   assert.equal(be._bd.entidades.length, 0, "eliminada");
 });
 
+test("trabajador: archiva desde la ficha pero no restaura ni ve archivados", async () => {
+  const { be, cont, ent } = await montar("trabajador");
+  abrirFicha("empleado", st.datos.entidades[0]);
+  q("#f-archivar").click(); await espera();
+  assert.match(q("dialog").textContent, /Solo un administrador puede restaurarlo/);
+  await okModal();
+  assert.ok(ent().archivada_en, "archivada por el trabajador");
+  renderEntidades(cont, "empleado");
+  assert.equal($$("tbody tr[data-id]", cont).length, 0);
+  assert.equal(q("#e-arch", cont), null, "no ve la lista de archivados");
+  await st.recargar(); abrirFicha("empleado", st.datos.entidades[0]);
+  assert.equal(q("#f-restaurar"), null, "ni botón de restaurar");
+  assert.equal(q("#f-eliminar"), null);
+  cerrarDrawer();
+  await assert.rejects(be.archivar("e1", false), /permiso/, "el servidor tampoco deja restaurar");
+  assert.ok(ent().archivada_en);
+});
+
 test("el servidor (memoria) también rechaza acciones sin permiso aunque la UI las intente", async () => {
   const { be } = await montar("trabajador");
-  await assert.rejects(be.archivar("e1", true), /permiso/);
   await assert.rejects(be.eliminar("e1"), /permiso|archivadas/);
   await assert.rejects(be.importar("o1", [], "x", null), /permiso/);
   await assert.rejects(be.crearOrg("Z"), /permiso/);
   await assert.rejects(be.usuarios.listar(), /permiso/);
   const r = await montar("revisor");
+  await assert.rejects(r.be.archivar("e1", true), /permiso/, "el revisor no archiva");
   await assert.rejects(r.be.guardarEntidad({ id: "e1", org_id: "o1", ent: { tipo: "empleado", etiqueta: "x", identificador: "1", documentos: [] } }), /permiso/);
 });
 
@@ -224,4 +244,82 @@ test("carga masiva: el revisor no ve el botón y el servidor la rechaza", async 
   renderEntidades(cont, "vehiculo");
   assert.equal(q("#e-masiva", cont), null);
   await assert.rejects(be.cargaMasiva({ orgId: "o1", entidadIds: ["e1"], documento: "Cuota", vencimiento: "2031-05-01" }), /permiso/);
+});
+
+test("ficha de empleado: puesto, área, sucursal y fechas se guardan; el ingreso no puede ser anterior al nacimiento", async () => {
+  const { ent } = await montar("trabajador"); abrirFicha("empleado", st.datos.entidades[0]);
+  const claves = ["puesto", "area", "sucursal", "fecha_nacimiento", "fecha_ingreso"];
+  assert.ok(claves.every((k) => q(`[name=dato_${k}]`)), "están los cinco campos");
+  assert.equal(q("[name=dato_fecha_nacimiento]").type, "date");
+  poner(q("[name=dato_puesto]"), "Chofer"); poner(q("[name=dato_area]"), "Logística"); poner(q("[name=dato_sucursal]"), "Rosario");
+  poner(q("[name=dato_fecha_nacimiento]"), "1990-05-17"); poner(q("[name=dato_fecha_ingreso]"), "1980-01-01");
+  await guardarFicha();
+  assert.match(q("#ficha-err").textContent, /ingreso no puede ser anterior/);
+  assert.deepEqual(ent().datos, {}, "no se guardó");
+  poner(q("[name=dato_fecha_ingreso]"), "2020-03-02"); await guardarFicha();
+  assert.deepEqual(ent().datos, { puesto: "Chofer", area: "Logística", sucursal: "Rosario", fecha_nacimiento: "1990-05-17", fecha_ingreso: "2020-03-02" });
+  // la lista muestra la distribuidora y la sucursal en columnas separadas; los datos se pueden borrar desde la ficha
+  const cont = document.createElement("div"); document.body.append(cont);
+  await st.recargar(); renderEntidades(cont, "empleado");
+  assert.deepEqual($$("thead th", cont).map((t) => t.textContent).slice(3, 5), ["Distribuidora", "Sucursal"]);
+  assert.deepEqual($$("tbody tr td", cont).map((t) => t.textContent).slice(3, 5), ["S", "Rosario"]);
+  abrirFicha("empleado", st.datos.entidades[0]);
+  assert.equal(q("[name=dato_puesto]").value, "Chofer");
+  poner(q("[name=dato_puesto]"), ""); await guardarFicha();
+  assert.equal("puesto" in ent().datos, false, "vaciar el campo lo quita");
+  assert.equal(ent().datos.area, "Logística");
+});
+
+test("ficha de vehículo: no muestra los campos propios del empleado; el revisor los ve sin poder editarlos", async () => {
+  await montar("admin", [entidad("v1", { tipo: "vehiculo", identificador: "AB123CD" })]);
+  abrirFicha("vehiculo", st.datos.entidades[0]);
+  assert.equal(q("[name=dato_puesto]"), null); cerrarDrawer();
+  await montar("revisor", [entidad("e9", { datos: { puesto: "Chofer" } })]);
+  abrirFicha("empleado", st.datos.entidades[0]);
+  assert.equal(q("[name=dato_puesto]").value, "Chofer"); assert.equal(q("[name=dato_puesto]").disabled, true);
+  cerrarDrawer();
+});
+
+test("buscador de empleados: encuentra por puesto o área", async () => {
+  const { cont } = await montar("admin", [entidad("e1", { datos: { puesto: "Autoelevadorista", area: "Depósito" } }), entidad("e2", { identificador: "20222222223" })]);
+  st.f.texto = "autoelev"; renderEntidades(cont, "empleado");
+  assert.equal($$("tbody tr[data-id]", cont).length, 1);
+  st.f.texto = "depósito"; renderEntidades(cont, "empleado");
+  assert.equal($$("tbody tr[data-id]", cont).length, 1);
+  st.f.texto = "";
+});
+
+test("importar: si el navegador conserva un lector de Excel viejo, no importa y avisa", async () => {
+  const { cont } = await montar("admin"); renderImportar(cont);
+  class WorkerViejo {   // un worker en caché de una versión anterior: no informa versión
+    postMessage(m) { setTimeout(() => this.onmessage({ data: { id: m.id, ok: true, filas: [], avisos: [] } }), 1); }
+  }
+  globalThis.Worker = WorkerViejo;
+  try {
+    await procesar([{ name: "CMAS F-1.xlsx", arrayBuffer: async () => new ArrayBuffer(8) }], () => renderImportar(cont));
+  } finally { delete globalThis.Worker; }
+  assert.match(cont.textContent, /conservó una versión vieja del lector/);
+  assert.equal(q("[data-importar]", cont), null, "no se puede importar");
+});
+
+test("importar: solo el administrador ve la copia de seguridad y descarga el Excel con los datos", async () => {
+  const t = await montar("trabajador"); renderImportar(t.cont);
+  assert.equal(q("#exp-copia", t.cont), null, "el trabajador no la ve");
+  const { cont } = await montar("admin", [entidad("e1", { datos: { puesto: "Chofer", fecha_nacimiento: "1990-05-17" } })]);
+  renderImportar(cont);
+  assert.match(cont.textContent, /carga inicial/);
+  const boton = q("#exp-copia", cont); assert.ok(boton); assert.equal(boton.disabled, false);
+  let blob, nombre;
+  const crear = URL.createObjectURL; URL.createObjectURL = (b) => { blob = b; return "blob:prueba"; };
+  const clic = w.HTMLAnchorElement.prototype.click; w.HTMLAnchorElement.prototype.click = function () { nombre = this.download; };
+  globalThis.XLSX = XLSX;
+  try { boton.click(); await espera(60); } finally { URL.createObjectURL = crear; w.HTMLAnchorElement.prototype.click = clic; delete globalThis.XLSX; }
+  assert.match(nombre, /^copia_seguridad_\d{8}\.xlsx$/);
+  assert.ok(toasts().some((x) => /Copia de seguridad descargada: 1 registro/.test(x)));
+  const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array" });
+  const filas = XLSX.utils.sheet_to_json(wb.Sheets.Empleados, { header: 1, raw: false });
+  assert.deepEqual([filas[1][1], filas[1][4], filas[1][7]], ["Persona e1", "Chofer", "17/05/1990"]);
+  // sin datos cargados el botón queda deshabilitado
+  const vacio = await montar("admin", []); renderImportar(vacio.cont);
+  assert.equal(q("#exp-copia", vacio.cont).disabled, true);
 });

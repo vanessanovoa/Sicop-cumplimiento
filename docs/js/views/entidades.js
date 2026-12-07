@@ -3,7 +3,7 @@ import { COLORES, evaluar, fmtFecha } from "../rules.js";
 import { construirRegistros } from "../loader.js";
 import { esc, ico, toast, conBoton, fmtFechaHora } from "../util.js";
 import { st, ESTADOS, corte, umbral, orgNombre, orgsActivas } from "../estado.js";
-import { TIPOS, entidadesAFilas, claveEntidad, peorEstado } from "../modelo.js";
+import { TIPOS, CAMPOS_EMPLEADO, entidadesAFilas, claveEntidad, peorEstado, textoBusqueda } from "../modelo.js";
 import { puede } from "../permisos.js";
 import { cuilValido, dominioValido, normalizarDominio } from "../validadores.js";
 import { abrirDrawer, cerrarDrawer } from "../ui/drawer.js";
@@ -28,12 +28,13 @@ function evaluarEntidad(e) {
 export function renderEntidades(cont, tipo) {
   if (ui.tipo !== tipo) Object.assign(ui, { tipo, org: "", estado: "", archivadas: false, pagina: 0, orden: { key: "estado", dir: 1 } });
   const T = TIPOS[tipo], rol = st.perfil.rol;
+  if (!puede(rol, "verArchivadas")) ui.archivadas = false;   // el estado de la vista sobrevive al cambio de usuario en la misma página
   const activas = new Set(orgsActivas().map((o) => o.id));
   const t = st.f.texto.trim().toLowerCase();
 
   let lista = st.datos.entidades.filter((e) => e.tipo === tipo && activas.has(e.org_id) && !!e.archivada_en === ui.archivadas)
     .filter((e) => !ui.org || e.org_id === ui.org)
-    .filter((e) => !t || `${e.etiqueta} ${idMostrar(e)} ${e.subgrupo}`.toLowerCase().includes(t))
+    .filter((e) => !t || textoBusqueda(e).includes(t))
     .map((e) => ({ e, ev: evaluarEntidad(e) }))
     .filter(({ ev }) => !ui.estado || (ui.estado === "alertas" ? ev.venc + ev.porv > 0 : ev.peor === ui.estado));
 
@@ -57,13 +58,13 @@ export function renderEntidades(cont, tipo) {
       <select id="e-org" aria-label="Organización"><option value="">Todas las organizaciones</option>${orgsActivas().map((o) => `<option value="${o.id}"${ui.org === o.id ? " selected" : ""}>${esc(o.nombre)}</option>`).join("")}</select>
       <select id="e-estado" aria-label="Estado">${FILTROS_ESTADO.map(([v, l]) => `<option value="${esc(v)}"${ui.estado === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
     </div>
-    <div class="tabla-wrap"><table class="ent"><thead><tr>${col("etiqueta", T.nombreEtiqueta)}${T.idEtiqueta ? col("id", T.idEtiqueta) : ""}${col("org", "Organización")}<th>${esc(T.grupoEtiqueta)}</th>${col("estado", "Estado")}<th>Alertas</th>${col("proximo", "Próx. vencimiento")}${col("actualizada", "Actualizado")}<th></th></tr></thead>
+    <div class="tabla-wrap"><table class="ent"><thead><tr>${col("etiqueta", T.nombreEtiqueta)}${T.idEtiqueta ? col("id", T.idEtiqueta) : ""}${col("org", "Organización")}<th>${esc(T.grupoEtiqueta)}</th>${T.sucursalEtiqueta ? `<th>${esc(T.sucursalEtiqueta)}</th>` : ""}${col("estado", "Estado")}<th>Alertas</th>${col("proximo", "Próx. vencimiento")}${col("actualizada", "Actualizado")}<th></th></tr></thead>
     <tbody>${lista.slice(ini, ini + PAGINA).map(({ e, ev }) => `<tr data-id="${e.id}" class="fila-click"><td><b>${esc(e.etiqueta)}</b></td>
-      ${T.idEtiqueta ? `<td>${esc(idMostrar(e)) || '<span class="muted">—</span>'}</td>` : ""}<td>${esc(orgNombre(e.org_id))}</td><td>${esc(e.subgrupo) || '<span class="muted">—</span>'}</td>
+      ${T.idEtiqueta ? `<td>${esc(idMostrar(e)) || '<span class="muted">—</span>'}</td>` : ""}<td>${esc(orgNombre(e.org_id))}</td><td>${esc(e.subgrupo) || '<span class="muted">—</span>'}</td>${T.sucursalEtiqueta ? `<td>${esc(e.datos?.sucursal) || '<span class="muted">—</span>'}</td>` : ""}
       <td>${badge(ev.peor)}</td><td class="muted">${[ev.venc && `${ev.venc} vencido${ev.venc > 1 ? "s" : ""}`, ev.porv && `${ev.porv} por vencer`, ev.pend && `${ev.pend} en trámite`].filter(Boolean).join(" · ") || "—"}</td>
       <td>${fmtFecha(ev.proximo) || "—"}</td><td class="muted">${fmtFecha(new Date(e.actualizada_en))}</td>
       <td class="acc"><button class="btn sm">${ico(puede(rol, "editarEntidad") && !e.archivada_en ? "pencil" : "eye", "sm")}${puede(rol, "editarEntidad") && !e.archivada_en ? "Editar" : "Ver"}</button></td></tr>`).join("")
-      || `<tr><td colspan="9" class="muted" style="text-align:center;padding:32px">${st.datos.entidades.some((x) => x.tipo === tipo) ? "Sin resultados para los filtros actuales." : `Todavía no hay ${T.plural.toLowerCase()} cargados.`}</td></tr>`}</tbody></table></div>
+      || `<tr><td colspan="${T.sucursalEtiqueta ? 10 : 9}" class="muted" style="text-align:center;padding:32px">${st.datos.entidades.some((x) => x.tipo === tipo) ? "Sin resultados para los filtros actuales." : `Todavía no hay ${T.plural.toLowerCase()} cargados.`}</td></tr>`}</tbody></table></div>
     <div class="paginacion"><span class="muted">${lista.length ? `${ini + 1}–${Math.min(ini + PAGINA, lista.length)} de ${lista.length}` : ""}</span>
       <div><button class="btn sm" id="e-prev"${ui.pagina === 0 ? " disabled" : ""}>Anterior</button><button class="btn sm" id="e-next"${ui.pagina >= paginas - 1 ? " disabled" : ""}>Siguiente</button></div></div></div>`;
 
@@ -112,12 +113,13 @@ export function abrirFicha(tipo, e) {
   const catalogo = st.datos.tipos.filter((x) => x.categoria === T.categoria).map((x) => x.nombre);
 
   const html = `<form id="ficha" novalidate>
-    ${archivada ? `<div class="banner">${ico("archive", "sm")}Archivada el ${fmtFechaHora(e.archivada_en)}. Un administrador puede restaurarla o eliminarla definitivamente.</div>` : ""}
+    ${archivada ? `<div class="banner">${ico("archive", "sm")}Archivada el ${fmtFechaHora(e.archivada_en)}. Solo un administrador puede restaurarla o eliminarla definitivamente.</div>` : ""}
     <div class="grid-form">
       <label class="campo">Organización<select name="org" ${nueva && editable ? "" : "disabled"}>${(nueva ? orgs : st.datos.orgs).map((o) => `<option value="${o.id}"${(e?.org_id ?? orgs[0]?.id) === o.id ? " selected" : ""}>${esc(o.nombre)}</option>`).join("")}</select></label>
       <label class="campo">${esc(T.nombreEtiqueta)}<input type="text" name="etiqueta" value="${esc(e?.etiqueta || "")}" ${editable ? "" : "disabled"} autocomplete="off"></label>
       ${T.idEtiqueta ? `<label class="campo">${esc(T.idEtiqueta)}<input type="text" name="identificador" value="${esc(idActual)}" ${editable ? "" : "disabled"} autocomplete="off" inputmode="${tipo === "empleado" ? "numeric" : "text"}" placeholder="${tipo === "empleado" ? "11 dígitos, sin guiones" : "AB123CD o ABC123"}"></label>` : ""}
       <label class="campo">${esc(T.grupoEtiqueta)}<input type="text" name="subgrupo" value="${esc(e?.subgrupo || "")}" ${editable ? "" : "disabled"} autocomplete="off"></label>
+      ${tipo === "empleado" ? CAMPOS_EMPLEADO.map((c) => `<label class="campo">${esc(c.etiqueta)}<input type="${c.tipo}" name="dato_${c.k}" value="${esc(e?.datos?.[c.k] || "")}" ${editable ? "" : "disabled"} autocomplete="off"></label>`).join("") : ""}
     </div>
     <h3>Documentos</h3>
     <div class="tabla-wrap docs"><table><thead><tr><th>Documento</th><th>Vencimiento</th><th class="c" title="Presentado y pendiente de aprobación">Pendiente</th><th class="c">No aplica</th><th class="c" title="Requerido">Req.</th><th>Observación</th><th>Estado</th><th></th></tr></thead>
@@ -131,7 +133,7 @@ export function abrirFicha(tipo, e) {
       <button type="button" class="btn" id="f-cerrar">${editable ? "Cancelar" : "Cerrar"}</button>
       <span class="grow"></span>
       ${!nueva && !archivada && puede(rol, "archivarEntidad") ? `<button type="button" class="btn danger" id="f-archivar">${ico("archive", "sm")}Archivar</button>` : ""}
-      ${archivada && puede(rol, "archivarEntidad") ? `<button type="button" class="btn" id="f-restaurar">${ico("archive-restore", "sm")}Restaurar</button>` : ""}
+      ${archivada && puede(rol, "restaurarEntidad") ? `<button type="button" class="btn" id="f-restaurar">${ico("archive-restore", "sm")}Restaurar</button>` : ""}
       ${archivada && puede(rol, "eliminarEntidad") ? `<button type="button" class="btn danger" id="f-eliminar">${ico("trash-2", "sm")}Eliminar definitivamente</button>` : ""}
     </footer></form>`;
   const dr = abrirDrawer({ titulo: nueva ? `Nuevo: ${T.singular.toLowerCase()}` : e.etiqueta, subtitulo: nueva ? "" : `${esc(orgNombre(e.org_id))} · actualizado ${fmtFechaHora(e.actualizada_en)}`, html });
@@ -167,6 +169,12 @@ export function abrirFicha(tipo, e) {
       if (!dominioValido(v("identificador"))) return void (err.textContent = "El dominio no tiene un formato válido (AB123CD o ABC123).");
       identificador = normalizarDominio(v("identificador"));
     } else identificador = claveEntidad("proveedor", "", etiqueta, subgrupo);
+    const datos = { ...(e?.datos || {}) };
+    if (tipo === "empleado") {
+      for (const c of CAMPOS_EMPLEADO) { const x = v(`dato_${c.k}`); if (x) datos[c.k] = x; else delete datos[c.k]; }
+      if (datos.fecha_nacimiento && datos.fecha_ingreso && datos.fecha_ingreso < datos.fecha_nacimiento)
+        return void (err.textContent = "La fecha de ingreso no puede ser anterior a la fecha de nacimiento.");
+    }
     const documentos = leerDocs(tbody);
     const vistos = new Set();
     for (const d of documentos) {
@@ -177,7 +185,7 @@ export function abrirFicha(tipo, e) {
     await conBoton(form.querySelector("#f-guardar"), async () => {
       try {
         await st.backend.guardarEntidad({ id: e?.id ?? null, org_id, esperada: e?.actualizada_en ?? null,
-          ent: { tipo, etiqueta, identificador, subgrupo, datos: e?.datos || {}, documentos } });
+          ent: { tipo, etiqueta, identificador, subgrupo, datos, documentos } });
       } catch (x) {
         if (x.codigo === "conflicto") { dr.cerrar(); await st.recargar(); }
         throw x;
@@ -187,7 +195,7 @@ export function abrirFicha(tipo, e) {
   };
 
   form.querySelector("#f-archivar")?.addEventListener("click", async (ev) => {
-    if (!(await confirmar("Archivar", `“${esc(e.etiqueta)}” dejará de contar en el panel y los reportes. Podés restaurarlo desde “Ver archivados”.`, "Archivar", true))) return;
+    if (!(await confirmar("Archivar", `“${esc(e.etiqueta)}” dejará de contar en el panel y los reportes. ${puede(rol, "restaurarEntidad") ? "Podés restaurarlo desde “Ver archivados”." : "Solo un administrador puede restaurarlo."}`, "Archivar", true))) return;
     await conBoton(ev.currentTarget, async () => { await st.backend.archivar(e.id, true); dr.cerrar(); await st.recargar(); toast("Archivado"); });
   });
   form.querySelector("#f-restaurar")?.addEventListener("click", (ev) =>
