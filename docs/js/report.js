@@ -1,9 +1,11 @@
 // Reporte ejecutivo PDF (jsPDF + autoTable).
+// Informativo: solo lista lo que tiene al menos un requisito vencido, por vencer o pendiente de aprobación (empleados, vehículos, proveedores).
 import { ESTADOS, VENCIDO, POR_VENCER, PENDIENTE, AL_DIA, COLORES, fmtFecha } from "./rules.js";
 
 const GRIS = [31, 95, 168], CLARO = [238, 243, 250]; // azul corporativo
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const M = 15; // margen
+const DIA_MS = 86400000;
 
 export function resumen(reg, porCategoria = false) {
   const g = new Map();
@@ -16,30 +18,95 @@ export function resumen(reg, porCategoria = false) {
     .map((x) => ({ ...x, pct: x.total ? Math.round(x[AL_DIA] / x.total * 1000) / 10 : 0 }));
 }
 
-function tablaResumen(doc, filas, conCategoria, y) {
-  const head = ["Empresa", ...(conCategoria ? ["Categoría"] : []), "Auditados", ...ESTADOS, "% Cumplimiento"];
+// ---------------------------------------------------------------------------------------------------------------
+// Matrices «entidad × documento» (una fila por empleado / vehículo / proveedor)
+
+/** Secciones del informe: qué categoría, qué columnas fijas y qué documentos van como columnas. */
+const SECCIONES = [
+  { categoria: "Empleados", titulo: "Empleados", nombre: "Nombre y apellido", id: "CUIL", base: ["Apto médico", "DNI", "Licencia de conducir", "Capacitación", "Entrega EPP"] },
+  { categoria: "Vehículos", titulo: "Vehículos", nombre: "Vehículo", id: "Dominio", base: ["VTV", "Póliza", "Cuota"] },
+  { categoria: "Proveedores", titulo: "Proveedores", nombre: "Documento", grupo: "Requisito", base: [] },
+];
+
+const necesitaAtencion = (e) => e.docs.some((d) => d.estado !== AL_DIA);
+const peor = (e) => e.docs.some((d) => d.estado === VENCIDO) ? 0 : e.docs.some((d) => d.estado === POR_VENCER) ? 1 : 2;
+
+/**
+ * Agrupa los registros evaluados de una categoría en filas por entidad y deja solo las que tienen al menos
+ * un documento Vencido, Por vencer o Pendiente de aprobación (orden: vencidos, por vencer, pendientes). Columnas = documentos base + los demás que aparezcan en las filas listadas.
+ */
+export function matriz(reg, sec) {
+  const g = new Map();
+  for (const r of reg.filter((x) => x.categoria === sec.categoria)) {
+    const k = `${r.empresa}\u0000${r.subgrupo || ""}\u0000${r.id || ""}\u0000${r.entidad}`;
+    if (!g.has(k)) g.set(k, { empresa: r.empresa, subgrupo: r.subgrupo || "", id: r.id || "", entidad: r.entidad, docs: [] });
+    g.get(k).docs.push(r);
+  }
+  const filas = [...g.values()].filter(necesitaAtencion)
+    .sort((a, b) => a.empresa.localeCompare(b.empresa) || peor(a) - peor(b) || a.entidad.localeCompare(b.entidad));
+  const extras = [...new Set(filas.flatMap((f) => f.docs.map((d) => d.documento)))].filter((n) => !sec.base.includes(n)).sort();
+  const columnas = sec.categoria === "Proveedores" ? extras : [...sec.base, ...extras];
+  return { filas, columnas };
+}
+
+const ETIQUETA = { [VENCIDO]: "Vencido", [POR_VENCER]: "Por vencer", [PENDIENTE]: "Pendiente", [AL_DIA]: "Vigente" };
+
+/** Celda de un documento: estado en color (con fondo suave) y la fecha. */
+function celdaDoc(d) {
+  if (!d) return { content: "-", styles: { textColor: [150, 150, 150], halign: "center" } };
+  const [fg, bg] = COLORES[d.estado].map(hex);
+  const fecha = d.vencimiento ? fmtFecha(d.vencimiento) : d.estado === VENCIDO ? "sin fecha" : "";
+  return { content: fecha ? `${ETIQUETA[d.estado]}\n${fecha}` : ETIQUETA[d.estado], styles: { textColor: fg, fillColor: bg, fontStyle: "bold", halign: "center" } };
+}
+
+function tablaSeccion(doc, sec, reg, conEmpresa, hasta) {
+  const { filas, columnas } = matriz(reg, sec);
+  doc.addPage();
+  doc.setFont("helvetica", "bold").setFontSize(15).setTextColor(...GRIS).text(`${sec.titulo} (${filas.length})`, M, 22);
+  doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(60)
+    .text(`Solo se listan los que tienen al menos un requisito vencido, por vencer o pendiente (hasta el ${fmtFecha(hasta)}).`, M, 29);
+  if (!filas.length) { doc.setFontSize(10).text("Ninguno tiene documentos vencidos, por vencer ni pendientes.", M, 38); return; }
+
+  const head = [...(conEmpresa ? ["Empresa"] : []), ...(sec.grupo ? [sec.grupo] : []), sec.nombre, ...(sec.id ? [sec.id] : []), ...columnas];
+  const fijas = head.length - columnas.length;
+  const body = filas.map((f) => {
+    const porDoc = new Map(f.docs.map((d) => [d.documento, d]));
+    return [...(conEmpresa ? [f.empresa] : []), ...(sec.grupo ? [f.subgrupo] : []), f.entidad, ...(sec.id ? [f.id] : []), ...columnas.map((c) => celdaDoc(porDoc.get(c)))];
+  });
   doc.autoTable({
-    startY: y, margin: { left: M, right: M }, head: [head],
-    body: filas.map((r) => [r.empresa, ...(conCategoria ? [r.categoria] : []), r.total, ...ESTADOS.map((e) => r[e]), `${r.pct}%`]),
+    startY: 34, margin: { left: M, right: M, top: 18, bottom: 14 }, head: [head], body, theme: "grid",
+    styles: { fontSize: 7.5, cellPadding: 1.4, lineColor: [215, 222, 232], lineWidth: 0.1, valign: "middle", overflow: "linebreak" },
+    headStyles: { fillColor: GRIS, textColor: 255, halign: "center" },
+    didParseCell: (d) => { if (d.section === "head" && d.column.index < fijas) d.cell.styles.halign = "left"; },
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Portada
+
+function tablaResumen(doc, filas, y) {
+  doc.autoTable({
+    startY: y, margin: { left: M, right: M }, head: [["Empresa", "Auditados", ...ESTADOS, "% Cumplimiento"]],
+    body: filas.map((r) => [r.empresa, r.total, ...ESTADOS.map((e) => r[e]), `${r.pct}%`]),
     styles: { fontSize: 9 }, headStyles: { fillColor: GRIS, textColor: 255 }, alternateRowStyles: { fillColor: CLARO },
     didParseCell: (d) => {
-      const e = ESTADOS[d.column.index - (conCategoria ? 3 : 2)];
+      const e = ESTADOS[d.column.index - 2];
       if (d.section === "body" && e) { d.cell.styles.textColor = hex(COLORES[e][0]); d.cell.styles.fontStyle = "bold"; }
     },
   });
-  return doc.lastAutoTable.finalY;
 }
 
-function portada(doc, reg, corte, umbral, filtros) {
+function portada(doc, reg, corte, umbral, empresa, hasta) {
   doc.setTextColor(...GRIS).setFont("helvetica", "bold").setFontSize(24);
   doc.text("Reporte Ejecutivo de Cumplimiento SICOP", M, 38);
   doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(60);
-  doc.text(`Fecha de corte: ${fmtFecha(corte)}   |   Por vencer: hasta ${umbral} días`, M, 47);
+  doc.text(`Fecha de emisión: ${fmtFecha(corte)}   |   Vencidos y por vencer hasta el ${fmtFecha(hasta)} (${umbral} días)`, M, 47);
   let y = 53;
-  if (filtros) { const l = doc.splitTextToSize(`Filtros aplicados: ${filtros}`, 267); doc.text(l, M, y); y += l.length * 5; }
+  if (empresa) { doc.setFont("helvetica", "bold").setFontSize(13).setTextColor(0).text(`Empresa: ${empresa}`, M, y + 1); y += 7; }
   doc.setFont("helvetica", "bold").setFontSize(14).setTextColor(...GRIS).text("Resumen ejecutivo semanal", M, y + 8);
   y += 14;
-  const w = 267 / 5, kp = [["Auditados", reg.length, [15, 61, 117]], ...ESTADOS.map((e) => [e, reg.filter((r) => r.estado === e).length, hex(COLORES[e][0])])];
+  const al = reg.filter((r) => r.estado === AL_DIA).length, pct = reg.length ? Math.round(al / reg.length * 1000) / 10 : 0;
+  const w = 267 / 6, kp = [["Auditados", reg.length, [15, 61, 117]], ...ESTADOS.map((e) => [e, reg.filter((r) => r.estado === e).length, hex(COLORES[e][0])]), ["% Cumplimiento", `${pct}%`, GRIS]];
   kp.forEach(([lab, n, c], i) => {
     const x = M + i * w;
     doc.setDrawColor(...GRIS).rect(x, y, w, 22);
@@ -47,51 +114,29 @@ function portada(doc, reg, corte, umbral, filtros) {
     doc.setTextColor(60).setFont("helvetica", "normal").setFontSize(9).text(lab, x + 4, y + 18);
   });
   y += 30;
-  doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(0).text("Por empresa", M, y);
-  y = tablaResumen(doc, resumen(reg), false, y + 3) + 9;
-  if (y > 150) { doc.addPage(); y = 20; }
-  doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(0).text("Por empresa y categoría", M, y);
-  tablaResumen(doc, resumen(reg, true), true, y + 3);
-}
-
-function seccion(doc, reg, estado, titulo, nota) {
-  const d = reg.filter((r) => r.estado === estado);
-  doc.addPage();
-  doc.setFont("helvetica", "bold").setFontSize(15).setTextColor(...GRIS).text(`${titulo} (${d.length})`, M, 22);
-  doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(60).text(nota, M, 29);
-  let y = 36;
-  if (!d.length) { doc.text("Sin documentos en este estado.", M, y); return; }
-  d.sort((a, b) => a.empresa.localeCompare(b.empresa) || (a.dias ?? -1e9) - (b.dias ?? -1e9) ||
-    a.categoria.localeCompare(b.categoria) || a.entidad.localeCompare(b.entidad));
-  const color = hex(COLORES[estado][0]);
-  for (const emp of [...new Set(d.map((r) => r.empresa))]) {
-    const g = d.filter((r) => r.empresa === emp);
-    if (y > 175) { doc.addPage(); y = 20; }
-    doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(0).text(`${emp} - ${g.length} documento(s)`, M, y);
-    doc.autoTable({
-      startY: y + 3, margin: { left: M, right: M, top: 18 }, styles: { fontSize: 8, cellPadding: 1.6 },
-      head: [["Categoría", "Entidad", "Identificador", "Documento", "Vencimiento", "Días", "Detalle"]],
-      body: g.map((r) => [r.categoria, r.entidad, r.id, r.documento, fmtFecha(r.vencimiento) || "-", r.dias ?? "-", r.detalle]),
-      headStyles: { fillColor: GRIS, textColor: 255 }, alternateRowStyles: { fillColor: CLARO },
-      columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 62 }, 2: { cellWidth: 28 }, 3: { cellWidth: 40 }, 4: { cellWidth: 24 }, 5: { cellWidth: 12 } },
-      didDrawCell: (c) => { if (c.section === "body" && c.column.index === 0) { doc.setFillColor(...color); doc.rect(c.cell.x, c.cell.y, 1.2, c.cell.height, "F"); } },
-    });
-    y = doc.lastAutoTable.finalY + 9;
+  if (!empresa) {   // en el informe de una empresa los cuadros de arriba ya son su resumen
+    doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(0).text("Por empresa", M, y);
+    tablaResumen(doc, resumen(reg), y + 3);
   }
 }
 
-/** Devuelve un Blob PDF. jsPDF debe traer el plugin autoTable. */
-export function generarPdf(jsPDF, reg, corte, umbral, filtros = "") {
+/**
+ * Devuelve un Blob PDF. jsPDF debe traer el plugin autoTable.
+ * `empresa` = nombre de una organización para el informe de esa empresa; vacío = informe general (todas).
+ * El informe cubre desde la fecha de emisión (`corte`) hasta `corte + umbral` días.
+ */
+export function generarPdf(jsPDF, reg, corte, umbral, empresa = "") {
+  const datos = empresa ? reg.filter((r) => r.empresa === empresa) : reg;
+  const hasta = new Date(corte.getTime() + umbral * DIA_MS);
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-  doc.setProperties({ title: "Reporte SICOP" });
-  portada(doc, reg, corte, umbral, filtros);
-  seccion(doc, reg, VENCIDO, "Documentos vencidos (críticos)", "Vencimiento hoy o anterior, o documentación faltante. Requieren regularización inmediata.");
-  seccion(doc, reg, POR_VENCER, `Documentos por vencer (hasta ${umbral} días)`, "Alerta preventiva: renovar antes del vencimiento.");
-  seccion(doc, reg, PENDIENTE, "Documentos pendientes de aprobación", "Trámites presentados a la espera de aprobación; requieren seguimiento.");
+  doc.setProperties({ title: empresa ? `Reporte SICOP - ${empresa}` : "Reporte SICOP" });
+  portada(doc, datos, corte, umbral, empresa, hasta);
+  const conEmpresa = !empresa;
+  for (const sec of SECCIONES) tablaSeccion(doc, sec, datos, conEmpresa, hasta);
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
     doc.setPage(i).setFont("helvetica", "normal").setFontSize(8).setTextColor(...GRIS);
-    doc.text(`SICOP - Corte ${fmtFecha(corte)}`, M, 203);
+    doc.text(`SICOP${empresa ? ` - ${empresa}` : ""} - Emitido ${fmtFecha(corte)}`, M, 203);
     doc.text(`Página ${i} de ${n}`, 297 - M, 203, { align: "right" });
   }
   return doc.output("blob");

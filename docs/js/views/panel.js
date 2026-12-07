@@ -76,7 +76,7 @@ function hero(base, porEstado) {
 export function renderPanel() {
   const hay = hayDatos();
   $("vacio").hidden = hay; $("contenido").hidden = !hay;
-  $("pdf-filtrado").hidden = $("pdf-completo").hidden = !hay;
+  $("pdf-informe").hidden = !hay;
   const admin = puede(st.perfil.rol, "importar");
   $("vacio-txt").textContent = admin ? "Importá los archivos Excel o cargá entidades a mano para empezar." : "Todavía no se cargaron datos. Pedile a un administrador que los cargue.";
   $("vacio-btn").hidden = !admin;
@@ -125,6 +125,5 @@ export function renderPanel() {
     || `<tr><td colspan="9" class="muted" style="text-align:center;padding:32px">Sin resultados para los filtros actuales.</td></tr>`;
   $("pag-info").textContent = vista.length ? `${ini + 1}–${Math.min(ini + PAGINA, vista.length)} de ${vista.length}` : "";
   $("pag-prev").disabled = st.pagina === 0; $("pag-next").disabled = st.pagina >= paginas - 1;
-  $("pdf-filtrado").disabled = !vista.length;
 }
 

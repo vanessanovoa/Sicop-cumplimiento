@@ -1,17 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { jsPDF, } from "jspdf";
+import { jsPDF } from "jspdf";
 import { applyPlugin } from "jspdf-autotable";
-import { generarPdf } from "../docs/js/report.js";
+import { generarPdf, matriz } from "../docs/js/report.js";
 import { evaluar } from "../docs/js/rules.js";
 
-test("el PDF se genera con las 4 partes", async () => {
+const corte = new Date(Date.UTC(2026, 10, 2));
+const d = (y, m, dd) => new Date(Date.UTC(y, m - 1, dd));
+const mk = (empresa, categoria, entidad, documento, v, flag = false, subgrupo = "") => {
+  const e = evaluar(v, flag, true, corte);
+  return { empresa, categoria, subgrupo, entidad, id: entidad.startsWith("EMP") ? "20111111111" : "", documento, vencimiento: e.vencimiento, dias: e.dias, estado: e.estado, detalle: e.detalle };
+};
+const SEC_EMP = { categoria: "Empleados", base: ["Apto médico", "DNI"] };
+
+test("matriz: entran las entidades con algún documento vencido, por vencer o pendiente", () => {
+  const reg = [
+    mk("CMAS", "Empleados", "EMP-AL-DIA", "Apto médico", d(2030, 1, 1)), mk("CMAS", "Empleados", "EMP-AL-DIA", "DNI", d(2030, 1, 1)),
+    mk("CMAS", "Empleados", "EMP-VENCIDO", "Apto médico", d(2026, 10, 1)), mk("CMAS", "Empleados", "EMP-VENCIDO", "DNI", d(2030, 1, 1)),
+    mk("CMAS", "Empleados", "EMP-POR-VENCER", "Apto médico", d(2026, 11, 10)),
+    mk("CMAS", "Empleados", "EMP-PENDIENTE", "Apto médico", null, true),            // pendiente: también aparece, al final
+  ];
+  const { filas, columnas } = matriz(reg, SEC_EMP);
+  assert.deepEqual(filas.map((f) => f.entidad), ["EMP-VENCIDO", "EMP-POR-VENCER", "EMP-PENDIENTE"]);  // vencidos, por vencer y pendientes; el que está al día no aparece
+  assert.deepEqual(columnas, ["Apto médico", "DNI"]);
+});
+
+test("matriz de proveedores: una columna por documento", () => {
+  const reg = [mk("CMAS", "Proveedores", "Seguro", "Vencimiento ART", d(2026, 11, 10), false, "Higiene"), mk("CMAS", "Proveedores", "Seguro", "Vencimiento Seguro", d(2030, 1, 1), false, "Higiene")];
+  const { filas, columnas } = matriz(reg, { categoria: "Proveedores", base: [] });
+  assert.equal(filas.length, 1);
+  assert.deepEqual(columnas, ["Vencimiento ART", "Vencimiento Seguro"]);
+});
+
+test("el PDF general y el de una empresa se generan", async () => {
   applyPlugin(jsPDF);
-  const corte = new Date(Date.UTC(2026, 10, 2));
-  const mk = (empresa, v, f = false) => { const e = evaluar(v, f, true, corte); return { empresa, categoria: "Empleados", subgrupo: "", entidad: "PÉREZ JUAN", id: "20111111111", documento: "Apto médico", vencimiento: e.vencimiento, dias: e.dias, estado: e.estado, detalle: e.detalle }; };
-  const reg = [mk("CMAS", new Date(Date.UTC(2026, 9, 1))), mk("CMAS", new Date(Date.UTC(2026, 10, 10))), mk("ARCOR", null, true), mk("ARCOR", new Date(Date.UTC(2030, 0, 1)))];
-  const blob = generarPdf(jsPDF, reg, corte, 15, "Empresa: todas");
-  const buf = Buffer.from(await blob.arrayBuffer());
-  assert.equal(buf.subarray(0, 4).toString(), "%PDF");
-  await (await import("node:fs/promises")).writeFile(process.env.SICOP_PDF_OUT || "/dev/null", buf);
+  const reg = [mk("CMAS", "Empleados", "EMP-1", "Apto médico", d(2026, 10, 1)), mk("CMAS", "Empleados", "EMP-1", "DNI", d(2030, 1, 1)),
+    mk("ARCOR", "Vehículos", "Toyota", "VTV", d(2026, 11, 10)), mk("ARCOR", "Proveedores", "Seguro", "Vencimiento ART", d(2026, 10, 1), false, "Higiene")];
+  const buf = async (emp) => Buffer.from(await generarPdf(jsPDF, reg, corte, 15, emp).arrayBuffer());
+  const general = await buf(""), cmas = await buf("CMAS");
+  for (const b of [general, cmas]) assert.equal(b.subarray(0, 4).toString(), "%PDF");
+  assert.ok(general.length > 0 && cmas.length > 0);
+  await buf("NO EXISTE");                                       // empresa sin datos: tampoco falla
+  if (process.env.SICOP_PDF_OUT) await (await import("node:fs/promises")).writeFile(process.env.SICOP_PDF_OUT, general);
 });

@@ -248,7 +248,11 @@ Módulos ES nativos (sin bundler para el sitio). Librerías vendorizadas en `doc
 - **No existe en producción** (exige hostname local). No es un mecanismo de seguridad: no da acceso a Supabase.
 
 ### 7.5 PDF (`report.js › generarPdf`)
-A4 apaisado con jsPDF + autoTable: portada con KPIs y resúmenes “Por empresa” y “Por empresa y categoría”, luego secciones **Vencidos**, **Por vencer** y **Pendientes** (tablas). Se genera en el navegador a partir de los registros evaluados; “PDF · filtros activos” respeta los filtros del panel y “PDF completo” no. Colores en azul corporativo (`GRIS=[31,95,168]`).
+A4 apaisado con jsPDF + autoTable. Botón **Descargar informe PDF** del panel → diálogo con **General (todas las empresas)** y una fila por empresa. `generarPdf(jsPDF, reg, corte, umbral, empresa="")`.
+- **Portada**: título, fecha de emisión y ventana «vencidos y por vencer hasta `corte + umbral` días» (15 por defecto), «Resumen ejecutivo semanal» con 6 cuadros (Auditados, Vencido, Por vencer, Pendiente, Al día, **% Cumplimiento**). En el general se agrega la tabla **Por empresa**; en el de una empresa no (los cuadros ya son su resumen).
+- **Hojas Empleados / Vehículos / Proveedores** (`matriz`): una fila por entidad y una columna por documento (empleados: Apto médico, DNI, Licencia, Capacitación, Entrega EPP; vehículos: VTV, Póliza, Cuota + otros que aparezcan; proveedores: una columna por documento «Vencimiento …»). Cada celda muestra el estado en color (Vencido / Por vencer / Pendiente / Vigente) y la fecha.
+- **Regla clave**: solo se listan las entidades con **al menos un documento Vencido, Por vencer o Pendiente de aprobación** (en ese orden); las que están al día en todo no aparecen. El informe es solo informativo.
+- Las listas antiguas (secciones Vencidos / Por vencer / Pendientes) y los botones «PDF · filtros activos» / «PDF completo» se reemplazaron por este formato.
 
 ### 7.6 Estilo (`css/style.css`)
 Diseño “SaaS moderno”, **blanco + azul corporativo** (el usuario rechazó el gris). Tokens en `:root` (`--b50…--b900` azules, `--s50…--s900` neutros, colores de estado). Componentes: sidebar, topbar, cards, KPIs, chips, tablas, badges, popovers, toasts, modal, drawer, importador. `[hidden]{display:none!important}`. Responsive (≤1100 / ≤900 px). Inter local.
@@ -283,7 +287,7 @@ Días de “Por vencer” (1–90), “usar fecha de hoy” o fecha de corte man
 
 ## 9. Pruebas
 
-Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **45 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`). En Windows falla `report.test.mjs` (usa `/dev/null`); no es una regresión.
+Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **47 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`), **0 fallan**.
 
 | Archivo | Qué cubre |
 |---|---|

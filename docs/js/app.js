@@ -1,6 +1,6 @@
 // Arranque, sesión, navegación por rol y barra superior.
 import { COLORES, fmtFecha } from "./rules.js";
-import { generarPdf } from "./report.js";
+import { generarPdf, resumen } from "./report.js";
 import { $, esc, ico, iniciales, toast, fmtISO, conBoton } from "./util.js";
 import { st, aplicarDatos, corte, umbral, registros, filtrar, criticos, orgsActivas, hayDatos } from "./estado.js";
 import { puede, ROLES } from "./permisos.js";
@@ -12,6 +12,7 @@ import { renderEntidades } from "./views/entidades.js";
 import { renderImportar, procesar } from "./views/importar.js";
 import { renderOrganizaciones, renderUsuarios, renderAjustes, renderCuenta } from "./views/admin.js";
 import { cerrarDrawer } from "./ui/drawer.js";
+import { modal } from "./ui/modal.js";
 import { abrirFicha } from "./views/entidades.js";
 
 const DEV = ["localhost", "127.0.0.1"].includes(location.hostname) && new URLSearchParams(location.search).has("dev");
@@ -100,19 +101,30 @@ $("scrim").onclick = cerrarMenu;
 $("pop-user").addEventListener("click", () => { $("pop-user").hidden = true; });
 
 // ---------- PDF ----------
-function pdf(completo) {
+// Informe general (todas las empresas) o de una sola empresa. Solo lista lo vencido o por vencer.
+function descargarInforme(empresa) {
   try {
-    const todos = registros(), reg = completo ? todos : filtrar(todos), c = corte();
-    const f = completo ? "" : `Organización: ${[...st.f.empresas].join(", ")} | Categoría: ${[...st.f.categorias].join(", ")} | Estado: ${[...st.f.estados].join(", ")}`;
-    const blob = generarPdf(window.jspdf.jsPDF, reg, c, umbral(), f);
+    const c = corte(), blob = generarPdf(window.jspdf.jsPDF, registros(), c, umbral(), empresa);
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-    a.download = `reporte_sicop_${completo ? "completo" : "filtrado"}_${fmtISO(c).replaceAll("-", "")}.pdf`; a.click();
+    a.download = `informe_${empresa ? empresa.replace(/[^\w-]+/g, "_") : "general"}_${fmtISO(c).replaceAll("-", "")}.pdf`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast("Reporte PDF generado");
+    toast(empresa ? `Informe de ${empresa} generado` : "Informe general generado");
   } catch (e) { toast(`No se pudo generar el PDF: ${e.message}`, "error"); }
 }
-$("pdf-filtrado").onclick = () => pdf(false);
-$("pdf-completo").onclick = () => pdf(true);
+function elegirInforme() {
+  const reg = registros(), filas = resumen(reg);
+  const fila = (nombre, r, valor) => `<tr><td><b>${esc(nombre)}</b></td><td>${r["Vencido"]}</td><td>${r["Por vencer"]}</td><td>${r.pct}%</td>
+    <td><button type="button" class="btn sm primary" data-informe="${esc(valor)}">${ico("download", "sm")}Descargar PDF</button></td></tr>`;
+  const total = { "Vencido": reg.filter((r) => r.estado === "Vencido").length, "Por vencer": reg.filter((r) => r.estado === "Por vencer").length,
+    pct: reg.length ? Math.round(reg.filter((r) => r.estado === "Al día").length / reg.length * 1000) / 10 : 0 };
+  modal({ titulo: "Descargar informe", cancelar: null, aceptar: "Cerrar",
+    html: filas.length ? `<p class="muted">Informe general o de una sola empresa. Incluye solo los empleados, vehículos y proveedores con algún requisito vencido, por vencer (hasta ${umbral()} días) o pendiente de aprobación.</p>
+      <div class="tabla-wrap"><table class="ent"><thead><tr><th></th><th>Vencidos</th><th>Por vencer</th><th>% al día</th><th></th></tr></thead><tbody>
+      ${fila("General · todas las empresas", total, "")}${filas.map((r) => fila(r.empresa, r, r.empresa)).join("")}</tbody></table></div>`
+      : '<p class="muted">Todavía no hay datos cargados.</p>',
+    onMount: (dlg) => dlg.querySelectorAll("[data-informe]").forEach((b) => b.addEventListener("click", () => descargarInforme(b.dataset.informe))) });
+}
+$("pdf-informe").onclick = elegirInforme;
 $("buscar").oninput = (e) => {
   st.f.texto = e.target.value; st.pagina = 0;
   if (!["panel", "entidades/empleado", "entidades/vehiculo", "entidades/proveedor"].includes(st.vista)) location.hash = "#/panel"; else render();
