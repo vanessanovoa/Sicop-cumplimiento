@@ -385,3 +385,7 @@ npx supabase functions deploy usuarios-admin --no-verify-jwt --yes --remote=<ref
 - **Entorno de desarrollo**: no hay Docker ni Postgres local (por eso PGlite); la extensión de Chrome no estaba conectada (capturas con `firefox --headless --screenshot` y un servidor local con una imagen “lenta” para esperar la carga asíncrona); un servidor viejo ocupa el puerto 8000 (sirve `docs` mediante enlaces simbólicos); evitar `pkill -f` en la sesión (mata el shell).
 - **Supabase CLI**: en modo agente exige `--yes`; el flag `--no-verify-jwt` fue bloqueado por el control de seguridad de Claude Code y lo ejecutó el usuario.
 - Los archivos `README-SUPABASE.md` (puesta en marcha para TI), `README-WEB.md` (resumen técnico) y `GUIA-REPOSITORIO.md` (cómo crear el repo, redactada para una persona no técnica) complementan este documento.
+- **Manuales para presentar el proyecto** (creados el 2026-12-09 como documentos de Claude Docs, no están en el repo; el usuario los aprobó): 
+  - *Manual de uso · SICOP Control de Cumplimiento* (general, 8 secciones, incluye una referencia técnica breve para TI): https://claude.ai/artifact/9krPt6oC4XEGhCrVJHGZWW
+  - *Guía de uso · SICOP (para usuarios)* (solo funcionamiento, sin nada técnico; incluye una sección aparte para administradores): https://claude.ai/artifact/Skd9syDPRpWmCQpc7SX7fo
+  - Los nombres de botones y menús salen de esta documentación y **no se comprobaron en la app**; revisarlos si cambia la interfaz. Si cambian reglas, roles o flujos (§2, §6, §8), actualizar también ambos documentos.
