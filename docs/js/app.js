@@ -1,8 +1,8 @@
 // Arranque, sesión, navegación por rol y barra superior.
 import { COLORES, fmtFecha } from "./rules.js";
-import { generarPdf, resumen } from "./report.js";
+import { generarPdf, resumen, ordenarVinculos, textoVinculo } from "./report.js";
 import { $, esc, ico, iniciales, toast, fmtISO, conBoton } from "./util.js";
-import { st, aplicarDatos, corte, umbral, registros, filtrar, criticos, orgsActivas, hayDatos } from "./estado.js";
+import { st, aplicarDatos, corte, umbral, registros, filtrar, criticos, orgsActivas, hayDatos, vinculos } from "./estado.js";
 import { puede, ROLES } from "./permisos.js";
 import { errorClave } from "./validadores.js";
 import { configurado, crearBackend } from "./backend/supabase.js";
@@ -113,7 +113,7 @@ async function logoDataUrl() {   // logo de GV Soluciones para la portada del PD
 }
 async function descargarInforme(empresa) {
   try {
-    const c = corte(), blob = generarPdf(window.jspdf.jsPDF, registros(), c, umbral(), empresa, await logoDataUrl());
+    const c = corte(), blob = generarPdf(window.jspdf.jsPDF, registros(), c, umbral(), empresa, await logoDataUrl(), vinculos());
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
     a.download = `informe_${empresa ? empresa.replace(/[^\w-]+/g, "_") : "general"}_${fmtISO(c).replaceAll("-", "")}.pdf`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -121,8 +121,8 @@ async function descargarInforme(empresa) {
   } catch (e) { toast(`No se pudo generar el PDF: ${e.message}`, "error"); }
 }
 function elegirInforme() {
-  const reg = registros(), filas = resumen(reg);
-  const fila = (nombre, r, valor) => `<tr><td><b>${esc(nombre)}</b></td><td>${r["Vencido"]}</td><td>${r["Por vencer"]}</td><td>${r.pct}%</td>
+  const vinc = vinculos(), reg = registros(), filas = ordenarVinculos(resumen(reg), vinc);
+  const fila = (nombre, r, valor) => `<tr><td><b>${esc(nombre)}</b>${textoVinculo(vinc, valor) ? `<br><small class="muted">${esc(textoVinculo(vinc, valor))}</small>` : ""}</td><td>${r["Vencido"]}</td><td>${r["Por vencer"]}</td><td>${r.pct}%</td>
     <td><button type="button" class="btn sm primary" data-informe="${esc(valor)}">${ico("download", "sm")}Descargar PDF</button></td></tr>`;
   const total = { "Vencido": reg.filter((r) => r.estado === "Vencido").length, "Por vencer": reg.filter((r) => r.estado === "Por vencer").length,
     pct: reg.length ? Math.round(reg.filter((r) => r.estado === "Al día").length / reg.length * 1000) / 10 : 0 };

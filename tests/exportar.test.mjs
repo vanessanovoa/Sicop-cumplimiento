@@ -24,7 +24,8 @@ const ents = [
   { id: "6", org_id: "o1", tipo: "proveedor", etiqueta: "Póliza ART", identificador: "ART|Póliza ART", subgrupo: "ART", archivada_en: null, datos: {}, documentos: [doc("Vencimiento Póliza", "2027-01-31")] },
 ];
 
-const hojas = construirHojas(ents, tipos, (id) => orgs[id], quien);
+const infoOrg = (id) => id === "o2" ? { tipo: "Persona", principal: "CMAS" } : { tipo: "Empresa", principal: "" };   // ARCOR = persona subcontratista de CMAS
+const hojas = construirHojas(ents, tipos, (id) => orgs[id], quien, true, infoOrg);
 const hoja = (n) => hojas.find((h) => h.nombre === n).filas;
 const serial = (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000);
 
@@ -37,7 +38,7 @@ test("empleados: columnas, una fecha por documento, «NA» donde no hay fecha, p
   const [cab, ...filas] = hoja("Empleados");
   assert.deepEqual(cab.slice(0, 9), ["Empresa", "Apellido y nombre", "CUIL", "Distribuidora", "Puesto", "Área", "Sucursal", "Fecha de nacimiento", "Fecha de ingreso"]);
   assert.deepEqual(cab.slice(9), ["Apto médico", "DNI", "Licencia de conducir", "Capacitación", "Entrega EPP", "Baja ARCA", "Curso extra", "Liquidación final", "Pendiente de aprobación",
-    "Estado", "Creado el", "Creado por", "Archivado el", "Archivado por", "Reactivado el", "Reactivado por"], "los requisitos agregados a mano tienen su columna");
+    "Tipo de organización", "Subcontratista de", "Estado", "Creado el", "Creado por", "Archivado el", "Archivado por", "Reactivado el", "Reactivado por"], "los requisitos agregados a mano tienen su columna");
   assert.deepEqual(filas.map((f) => f[1]), ["Activo Zoe", "Archivado Juan", "Gómez Luis", "Pérez Ana"]);   // por empresa; activos antes que archivados
   const ana = filas[3];
   assert.deepEqual(ana.slice(0, 7), ["CMAS", "Pérez Ana", "20111111112", "Dist Norte", "Chofer", "Logística", "Rosario"]);
@@ -63,6 +64,15 @@ test("registro: estado, quién y cuándo creó, archivó y reactivó", () => {
   assert.equal(juan[c("Liquidación final")].v, serial("2026-12-05"));
   assert.deepEqual([zoe[c("Creado el")], zoe[c("Creado por")]], ["", ""], "entidades anteriores al registro: sin dato");
   assert.equal(zoe[c("Estado")], "Activo");
+});
+
+test("subcontratistas: el Excel indica el tipo y de qué empresa es subcontratista", () => {
+  const [cab, ...filas] = hoja("Empleados");
+  const c = (n) => cab.indexOf(n);
+  const zoe = filas.find((f) => f[1] === "Activo Zoe"), ana = filas.find((f) => f[1] === "Pérez Ana");   // Zoe es de ARCOR, Ana de CMAS
+  assert.deepEqual([zoe[c("Tipo de organización")], zoe[c("Subcontratista de")]], ["Persona", "CMAS"]);
+  assert.deepEqual([ana[c("Tipo de organización")], ana[c("Subcontratista de")]], ["Empresa", ""]);
+  assert.ok(!hojasPlantilla(tipos)[0].filas[0].includes("Subcontratista de"), "la plantilla no lleva columnas de registro");
 });
 
 test("no escribe estados calculados (Vencido, Por vencer, Al día…)", () => {

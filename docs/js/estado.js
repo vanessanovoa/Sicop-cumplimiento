@@ -14,6 +14,19 @@ export const st = {
 export const orgPorId = (id) => st.datos.orgs.find((o) => o.id === id);
 export const orgNombre = (id) => orgPorId(id)?.nombre ?? "—";
 export const orgsActivas = () => st.datos.orgs.filter((o) => o.activa);
+export const TIPOS_ORG = { empresa: "Empresa", persona: "Persona" };
+export const tipoOrg = (o) => TIPOS_ORG[o?.tipo] ? o.tipo : "empresa";
+/** Subcontratistas de una organización (las que la tienen como empresa principal). */
+export const subsDe = (id) => st.datos.orgs.filter((o) => o.contratista_id === id);
+/** «Sub de X» para listas y selectores. */
+export const orgEtiqueta = (id) => { const o = orgPorId(id), p = o && orgPorId(o.contratista_id); return !o ? "—" : p ? `${o.nombre} (subcontratista de ${p.nombre})` : o.nombre; };
+/** Mapa nombre -> {tipo, principal, subs:[{nombre,tipo}]} (subs = solo las activas) para informes. */
+export function vinculos() {
+  const m = new Map();
+  for (const o of st.datos.orgs) m.set(o.nombre, { tipo: tipoOrg(o), principal: orgPorId(o.contratista_id)?.nombre || null, subs: [] });
+  for (const o of st.datos.orgs) if (o.activa && o.contratista_id) m.get(orgPorId(o.contratista_id)?.nombre)?.subs.push({ nombre: o.nombre, tipo: tipoOrg(o) });
+  return m;
+}
 export const umbral = () => st.datos.settings.umbral_por_vencer || UMBRAL_DEFECTO;
 export const corte = () => {
   const s = st.datos.settings;

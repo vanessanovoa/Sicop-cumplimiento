@@ -25,6 +25,17 @@ export function crearBackendMemoria(sem = {}) {
       throw new ErrorBackend("Ya existe un registro con ese identificador en la organización.", "duplicado");
   };
 
+  // Subcontratistas: mismas reglas que el trigger organizaciones_vinculo (007): un solo nivel, sin vínculos a sí misma.
+  const validarVinculo = (id, tipo, cid, nombre) => {
+    if (!["empresa", "persona"].includes(tipo)) throw new ErrorBackend("Tipo de organización inválido.");
+    if (!cid) return;
+    if (cid === id) throw new ErrorBackend("Una organización no puede ser subcontratista de sí misma.");
+    const padre = bd.orgs.find((o) => o.id === cid);
+    if (!padre) throw new ErrorBackend("La empresa principal no existe.");
+    if (padre.contratista_id) throw new ErrorBackend(`«${padre.nombre}» ya es subcontratista de otra: solo se admite un nivel.`);
+    if (bd.orgs.some((o) => o.contratista_id === id)) throw new ErrorBackend(`«${nombre}» tiene subcontratistas: no puede ser, a su vez, subcontratista.`);
+  };
+
   return {
     modo: "memoria", get perfil() { return perfil; }, _bd: bd,
     async init() { return perfil; },
@@ -92,12 +103,19 @@ export function crearBackendMemoria(sem = {}) {
       bd.importaciones.unshift({ id: uuid(), org_id: orgId, archivo, por: perfil.user_id, fecha: t, resumen: r });
       return r;
     },
-    async crearOrg(nombre) {
+    async crearOrg(nombre, extra = {}) {
       if (!puede(rol(), "gestionarOrgs")) denegar();
       if (bd.orgs.some((o) => o.nombre.toLowerCase() === nombre.toLowerCase())) throw new ErrorBackend("Ya existe una organización con ese nombre.", "duplicado");
-      const o = { id: uuid(), nombre, activa: true, creada_en: ahora() }; bd.orgs.push(o); return clon(o);
+      const id = uuid(), tipo = extra.tipo || "empresa", contratista_id = extra.contratista_id || null;
+      validarVinculo(id, tipo, contratista_id, nombre);
+      const o = { id, nombre, activa: true, creada_en: ahora(), tipo, contratista_id }; bd.orgs.push(o); return clon(o);
     },
-    async actualizarOrg(id, c) { if (!puede(rol(), "gestionarOrgs")) denegar(); Object.assign(bd.orgs.find((o) => o.id === id), c); },
+    async actualizarOrg(id, c) {
+      if (!puede(rol(), "gestionarOrgs")) denegar();
+      const o = bd.orgs.find((x) => x.id === id);
+      if ("contratista_id" in c || "tipo" in c) validarVinculo(id, c.tipo ?? o.tipo ?? "empresa", "contratista_id" in c ? c.contratista_id || null : o.contratista_id, c.nombre ?? o.nombre);
+      Object.assign(o, c);
+    },
     async guardarSettings(s) { if (!puede(rol(), "gestionarAjustes")) denegar(); Object.assign(bd.settings, s); },
 
     usuarios: {

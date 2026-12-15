@@ -91,7 +91,7 @@ export function crearBackend() {
     async importar(orgId, entidades, archivo, tipos) {
       return ok(await sb.rpc("importar_organizacion", { p_org: orgId, p_entidades: entidades, p_archivo: archivo, p_tipos: tipos }));
     },
-    async crearOrg(nombre) { return ok(await sb.from("organizaciones").insert({ nombre }).select().single()); },
+    async crearOrg(nombre, extra = {}) { return ok(await sb.from("organizaciones").insert({ nombre, ...extra }).select().single()); },
     async actualizarOrg(id, cambios) { ok(await sb.from("organizaciones").update(cambios).eq("id", id)); },
     async guardarSettings(s) { ok(await sb.from("app_settings").update(s).eq("id", 1)); },
 

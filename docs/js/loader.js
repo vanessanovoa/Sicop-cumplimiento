@@ -8,7 +8,7 @@ export const EMPLEADOS = "Empleados", PROVEEDORES = "Proveedores", VEHICULOS = "
  * (un lector viejo cargaría los empleados sin los datos nuevos y la importación pisaría lo ya cargado).
  * SUBIRLA cada vez que cambie lo que produce leerExcel, y correr `npm run build`.
  */
-export const VERSION_LECTOR = 3;
+export const VERSION_LECTOR = 4;
 
 // [nombre mostrado, encabezados normalizados aceptados, requerido]
 // Manual de seguridad, RA-4, Anexo V y Recibo de sueldo ya no son requeridos
@@ -94,7 +94,7 @@ const docsLibres = (h, fijas, catalogo) => columnasLibres(h, fijas).map(([c, t])
 const colPendientes = (f, c) => new Set(c ? txt(f[c - 1]).split(/[;|]/).map(norm).filter(Boolean) : []);
 // «Estado» y el registro (Creado/Archivado/Reactivado el/por) los escribe la exportación: no son documentos y el importador no los usa,
 // salvo que una fila con Estado = «Archivado» no se importa (queda archivada si ya lo estaba; si estaba activa, se archiva como cualquier ausente).
-const REGISTRO = ["estado", "creado el", "creado por", "archivado el", "archivado por", "reactivado el", "reactivado por"];
+const REGISTRO = ["tipo de organizacion", "subcontratista de", "estado", "creado el", "creado por", "archivado el", "archivado por", "reactivado el", "reactivado por"];
 const FIJAS_EMPLEADOS = ["empresa", "apellido y nombre", "cuil", "distribuidora", "puesto", "area", "sucursal", "fecha de nacimiento", "fecha de ingreso", ...REGISTRO];
 const FIJAS_VEHICULOS = ["empresa", "dominio", "marca y modelo", "lugar de residencia", ...REGISTRO];
 const FIJAS_PROVEEDORES = ["empresa", "requisito", "documento", ...REGISTRO];

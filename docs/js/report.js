@@ -84,12 +84,29 @@ function tablaSeccion(doc, sec, reg, conEmpresa, hasta, y) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Subcontratistas: `vinc` = Map nombre -> {tipo, principal, subs:[{nombre,tipo}]} (ver estado.js › vinculos). Cada empresa se informa por
+// separado; el vínculo solo deja constancia de la unión (la empresa principal, seguida de sus subcontratistas).
+const TIPO_TXT = { empresa: "empresa", persona: "persona" };
+/** Texto del vínculo de una empresa («Subcontratista de X» / «Subcontratistas: A (empresa), B (persona)»); vacío si no tiene. */
+export function textoVinculo(vinc, empresa) {
+  const v = vinc?.get(empresa);
+  if (!v) return "";
+  if (v.principal) return `${v.tipo === "persona" ? "Persona subcontratista" : "Subcontratista"} de ${v.principal}`;
+  return v.subs.length ? `Subcontratistas: ${v.subs.map((s) => `${s.nombre} (${TIPO_TXT[s.tipo] || "empresa"})`).join(", ")}` : "";
+}
+/** Ordena filas por empresa principal y deja a sus subcontratistas a continuación. */
+export function ordenarVinculos(filas, vinc) {
+  const raiz = (r) => vinc?.get(r.empresa)?.principal || r.empresa, esSub = (r) => vinc?.get(r.empresa)?.principal ? 1 : 0;
+  return [...filas].sort((a, b) => raiz(a).localeCompare(raiz(b)) || esSub(a) - esSub(b) || a.empresa.localeCompare(b.empresa));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Portada
 
-function tablaResumen(doc, filas, y) {
+function tablaResumen(doc, filas, y, vinc) {
   doc.autoTable({
     startY: y, margin: { left: M, right: M }, head: [["Empresa", "Auditados", ...ESTADOS, "% Cumplimiento"]],
-    body: filas.map((r) => [r.empresa, r.total, ...ESTADOS.map((e) => r[e]), `${r.pct}%`]),
+    body: ordenarVinculos(filas, vinc).map((r) => [vinc?.get(r.empresa)?.principal ? `   ${r.empresa}  (subcontratista de ${vinc.get(r.empresa).principal})` : r.empresa, r.total, ...ESTADOS.map((e) => r[e]), `${r.pct}%`]),
     styles: { fontSize: 9 }, headStyles: { fillColor: GRIS, textColor: 255 }, alternateRowStyles: { fillColor: CLARO },
     didParseCell: (d) => {
       const e = ESTADOS[d.column.index - 2];
@@ -98,14 +115,18 @@ function tablaResumen(doc, filas, y) {
   });
 }
 
-function portada(doc, reg, corte, umbral, empresa, hasta, logo) {
+function portada(doc, reg, corte, umbral, empresa, hasta, logo, vinc) {
   if (logo) { try { doc.addImage(logo, "PNG", M, 10, 31, 11.8); } catch { /* sin logo */ } }
   doc.setTextColor(...GRIS).setFont("helvetica", "bold").setFontSize(24);
   doc.text("Reporte Ejecutivo de Cumplimiento SICOP", M, 38);
   doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(60);
   doc.text(`Fecha de emisión: ${fmtFecha(corte)}   |   Vencidos y por vencer hasta el ${fmtFecha(hasta)} (${umbral} días)`, M, 47);
   let y = 53;
-  if (empresa) { doc.setFont("helvetica", "bold").setFontSize(13).setTextColor(0).text(`Empresa: ${empresa}`, M, y + 1); y += 7; }
+  if (empresa) {
+    doc.setFont("helvetica", "bold").setFontSize(13).setTextColor(0).text(`Empresa: ${empresa}`, M, y + 1); y += 7;
+    const vt = textoVinculo(vinc, empresa);
+    if (vt) { const l = doc.splitTextToSize(vt, 267); doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(60).text(l, M, y + 1); y += 5 * l.length + 1; }
+  }
   doc.setFont("helvetica", "bold").setFontSize(14).setTextColor(...GRIS).text("Resumen ejecutivo semanal", M, y + 8);
   y += 14;
   const al = reg.filter((r) => r.estado === AL_DIA).length, pct = reg.length ? Math.round(al / reg.length * 1000) / 10 : 0;
@@ -119,7 +140,7 @@ function portada(doc, reg, corte, umbral, empresa, hasta, logo) {
   y += 30;
   if (!empresa) {   // en el informe de una empresa los cuadros de arriba ya son su resumen
     doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(0).text("Por empresa", M, y);
-    tablaResumen(doc, resumen(reg), y + 3);
+    tablaResumen(doc, resumen(reg), y + 3, vinc);
     return doc.lastAutoTable.finalY + 12;
   }
   return y + 4;
@@ -130,13 +151,14 @@ function portada(doc, reg, corte, umbral, empresa, hasta, logo) {
  * `empresa` = nombre de una organización para el informe de esa empresa; vacío = informe general (todas).
  * El informe cubre desde la fecha de emisión (`corte`) hasta `corte + umbral` días.
  * `logo` = data URL PNG opcional (se dibuja en la portada).
+ * `vinc` = vínculos de subcontratistas (opcional; ver estado.js › vinculos): se muestran en la portada y en la tabla «Por empresa».
  */
-export function generarPdf(jsPDF, reg, corte, umbral, empresa = "", logo = null) {
+export function generarPdf(jsPDF, reg, corte, umbral, empresa = "", logo = null, vinc = null) {
   const datos = empresa ? reg.filter((r) => r.empresa === empresa) : reg;
   const hasta = new Date(corte.getTime() + umbral * DIA_MS);
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   doc.setProperties({ title: empresa ? `Reporte SICOP - ${empresa}` : "Reporte SICOP" });
-  let y = portada(doc, datos, corte, umbral, empresa, hasta, logo);
+  let y = portada(doc, datos, corte, umbral, empresa, hasta, logo, vinc);
   for (const sec of SECCIONES) y = tablaSeccion(doc, sec, datos, !empresa, hasta, y);
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {

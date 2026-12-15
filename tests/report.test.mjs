@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { jsPDF } from "jspdf";
 import { applyPlugin } from "jspdf-autotable";
-import { generarPdf, matriz } from "../docs/js/report.js";
+import { generarPdf, matriz, textoVinculo, ordenarVinculos } from "../docs/js/report.js";
 import { evaluar } from "../docs/js/rules.js";
 import fs from "node:fs";
 
@@ -46,4 +46,26 @@ test("el PDF general y el de una empresa se generan", async () => {
   assert.ok(conLogo.length > general.length);                   // el logo se incrusta en la portada
   await buf("NO EXISTE");                                       // empresa sin datos: tampoco falla
   if (process.env.SICOP_PDF_OUT) await (await import("node:fs/promises")).writeFile(process.env.SICOP_PDF_OUT, general);
+});
+
+test("subcontratistas: el vínculo se escribe, ordena a los subcontratistas bajo su principal y el PDF se genera", async () => {
+  applyPlugin(jsPDF);
+  const vinc = new Map([
+    ["CMAS", { tipo: "empresa", principal: null, subs: [{ nombre: "Transportes SA", tipo: "empresa" }, { nombre: "Juan Pérez", tipo: "persona" }] }],
+    ["Transportes SA", { tipo: "empresa", principal: "CMAS", subs: [] }],
+    ["Juan Pérez", { tipo: "persona", principal: "CMAS", subs: [] }],
+    ["ARCOR", { tipo: "empresa", principal: null, subs: [] }],
+  ]);
+  assert.equal(textoVinculo(vinc, "CMAS"), "Subcontratistas: Transportes SA (empresa), Juan Pérez (persona)");
+  assert.equal(textoVinculo(vinc, "Transportes SA"), "Subcontratista de CMAS");
+  assert.equal(textoVinculo(vinc, "Juan Pérez"), "Persona subcontratista de CMAS");
+  assert.equal(textoVinculo(vinc, "ARCOR"), "", "sin vínculo no se escribe nada");
+  assert.equal(textoVinculo(null, "CMAS"), "");
+  const filas = ["Transportes SA", "ARCOR", "Juan Pérez", "CMAS"].map((empresa) => ({ empresa }));
+  assert.deepEqual(ordenarVinculos(filas, vinc).map((r) => r.empresa), ["ARCOR", "CMAS", "Juan Pérez", "Transportes SA"]);
+  const reg = [mk("CMAS", "Empleados", "E1", "DNI", d(2026, 10, 1)), mk("Transportes SA", "Vehículos", "Toyota", "VTV", d(2026, 10, 1)), mk("Juan Pérez", "Empleados", "E2", "DNI", d(2026, 10, 1))];
+  for (const emp of ["", "CMAS", "Transportes SA"]) {
+    const sin = Buffer.from(await generarPdf(jsPDF, reg, corte, 15, emp).arrayBuffer()), con = Buffer.from(await generarPdf(jsPDF, reg, corte, 15, emp, null, vinc).arrayBuffer());
+    assert.equal(con.subarray(0, 4).toString(), "%PDF"); assert.ok(con.length > 0 && sin.length > 0);
+  }
 });

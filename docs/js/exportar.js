@@ -27,8 +27,9 @@ const HOJAS = [
 // Todo documento sin fecha sale como «NA» (no aplica / faltante). Salvo el pendiente de aprobación sin fecha: queda vacío para que vuelva como pendiente.
 const celdaDoc = (d) => d?.no_aplica ? "NA" : d?.vencimiento ? celdaFecha(d.vencimiento) : d?.presentado ? "" : "NA";
 
-// Registro de cada entidad (columnas finales): estado y quién/cuándo la creó, archivó y reactivó. El importador las ignora.
+// Registro de cada entidad (columnas finales): tipo y empresa principal de la organización (si es subcontratista), estado y quién/cuándo la creó, archivó y reactivó. El importador las ignora.
 const REGISTRO = [
+  ["Tipo de organización", (e, u, org) => org.tipo], ["Subcontratista de", (e, u, org) => org.principal],
   ["Estado", (e) => e.archivada_en ? "Archivado" : "Activo"],
   ["Creado el", (e) => celdaFecha(diaLocal(e.creada_en))], ["Creado por", (e, u) => u(e.creada_por)],
   ["Archivado el", (e) => celdaFecha(diaLocal(e.archivada_en))], ["Archivado por", (e, u) => e.archivada_en ? u(e.archivada_por) : ""],
@@ -41,7 +42,7 @@ const REGISTRO = [
  * nombre de quien creó/archivó/reactivó; `conRegistro = false` omite esas columnas (plantilla vacía).
  * `tipos` = catálogo de documentos (para fijar el orden de las columnas). Devuelve [{nombre, filas}] (la primera fila es el encabezado).
  */
-export function construirHojas(entidades, tipos, nombreOrg, nombreUsuario = () => "", conRegistro = true) {
+export function construirHojas(entidades, tipos, nombreOrg, nombreUsuario = () => "", conRegistro = true, infoOrg = () => ({ tipo: "", principal: "" })) {
   return HOJAS.map((h) => {
     const ents = entidades.filter((e) => e.tipo === h.tipo).map((e) => ({ e, org: nombreOrg(e.org_id) }))
       .sort((a, b) => a.org.localeCompare(b.org) || (a.e.archivada_en ? 1 : 0) - (b.e.archivada_en ? 1 : 0) || a.e.etiqueta.localeCompare(b.e.etiqueta));
@@ -53,7 +54,7 @@ export function construirHojas(entidades, tipos, nombreOrg, nombreUsuario = () =
     const filas = ents.map(({ e, org }) => {
       const porNombre = new Map((e.documentos || []).map((d) => [d.nombre, d]));
       return [...h.fijas.map(([, f]) => f(e, org)), ...docs.map((n) => celdaDoc(porNombre.get(n))),
-        (e.documentos || []).filter((d) => d.presentado).map((d) => d.nombre).join("; "), ...reg.map(([, f]) => f(e, nombreUsuario))];
+        (e.documentos || []).filter((d) => d.presentado).map((d) => d.nombre).join("; "), ...reg.map(([, f]) => f(e, nombreUsuario, infoOrg(e.org_id)))];
     });
     return { nombre: h.nombre, filas: [encabezado, ...filas] };
   });
@@ -102,9 +103,9 @@ function bajar(XLSX, hojas, nombre) {
 }
 
 /** Genera el Excel y lo descarga. `orgId` vacío = todas las empresas. Devuelve cuántos registros incluyó. */
-export async function descargarCopia(entidades, tipos, nombreOrg, orgId = "", nombreUsuario = () => "") {
+export async function descargarCopia(entidades, tipos, nombreOrg, orgId = "", nombreUsuario = () => "", infoOrg) {
   const XLSX = await cargarXLSX();
-  const hojas = construirHojas(orgId ? entidades.filter((e) => e.org_id === orgId) : entidades, tipos, nombreOrg, nombreUsuario);
+  const hojas = construirHojas(orgId ? entidades.filter((e) => e.org_id === orgId) : entidades, tipos, nombreOrg, nombreUsuario, true, infoOrg);
   bajar(XLSX, hojas, nombreCopia(new Date(), orgId ? nombreOrg(orgId) : ""));
   return hojas.reduce((n, h) => n + h.filas.length - 1, 0);
 }

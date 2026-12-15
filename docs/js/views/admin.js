@@ -1,32 +1,53 @@
 // Vistas de administración: organizaciones, usuarios, parámetros y cuenta propia.
 import { esc, ico, toast, conBoton, fmtFechaHora, fmtISO } from "../util.js";
-import { st } from "../estado.js";
+import { st, orgPorId, subsDe, tipoOrg, TIPOS_ORG } from "../estado.js";
 import { ROLES } from "../permisos.js";
 import { EMAIL_RE, errorClave, generarClave } from "../validadores.js";
 import { hoyUTC } from "../rules.js";
 import { modal, confirmar, valor } from "../ui/modal.js";
 
 // ---------- Organizaciones ----------
+const nombreTipo = (o) => TIPOS_ORG[tipoOrg(o)];
+/** Texto del vínculo: «Subcontratista de X» o «Subcontratistas: A (Empresa), B (Persona)». */
+function textoVinculo(o) {
+  const p = orgPorId(o.contratista_id), subs = subsDe(o.id);
+  if (p) return `Subcontratista de <b>${esc(p.nombre)}</b>`;
+  if (subs.length) return `Subcontratistas: ${subs.map((x) => `${esc(x.nombre)} <span class="muted">(${esc(nombreTipo(x))})</span>`).join(", ")}`;
+  return '<span class="muted">—</span>';
+}
 export function renderOrganizaciones(cont) {
   const cuenta = (id) => st.datos.entidades.filter((e) => e.org_id === id && !e.archivada_en).length;
   const ultima = (id) => st.datos.importaciones.find((i) => i.org_id === id)?.fecha;
-  cont.innerHTML = `<div class="card"><div class="card-head"><div><h2>Organizaciones</h2><p class="muted">Las empresas cuyo cumplimiento se controla. Cada Excel se importa a una de ellas.</p></div>
+  cont.innerHTML = `<div class="card"><div class="card-head"><div><h2>Organizaciones</h2><p class="muted">Las empresas (y personas) cuyo cumplimiento se controla. Cada Excel se importa a una de ellas. Una organización puede ser <b>subcontratista</b> de otra: se controla por separado, pero queda vinculada y se muestra en los informes.</p></div>
     <button class="btn primary" id="o-nueva">${ico("plus")}Nueva organización</button></div>
-    <div class="tabla-wrap"><table><thead><tr><th>Nombre</th><th>Entidades activas</th><th>Última importación</th><th>Estado</th><th></th></tr></thead><tbody>
-    ${st.datos.orgs.map((o) => `<tr data-id="${o.id}"><td><b>${esc(o.nombre)}</b></td><td>${cuenta(o.id)}</td><td class="muted">${ultima(o.id) ? fmtFechaHora(ultima(o.id)) : "Nunca"}</td>
+    <div class="tabla-wrap"><table><thead><tr><th>Nombre</th><th>Tipo</th><th>Vínculo</th><th>Entidades activas</th><th>Última importación</th><th>Estado</th><th></th></tr></thead><tbody>
+    ${[...st.datos.orgs].sort((a, b) => (orgPorId(a.contratista_id)?.nombre || a.nombre).localeCompare(orgPorId(b.contratista_id)?.nombre || b.nombre) || (a.contratista_id ? 1 : 0) - (b.contratista_id ? 1 : 0) || a.nombre.localeCompare(b.nombre)).map((o) => `<tr data-id="${o.id}"><td>${o.contratista_id ? "&nbsp;&nbsp;↳ " : ""}<b>${esc(o.nombre)}</b></td><td>${esc(nombreTipo(o))}</td><td>${textoVinculo(o)}</td><td>${cuenta(o.id)}</td><td class="muted">${ultima(o.id) ? fmtFechaHora(ultima(o.id)) : "Nunca"}</td>
       <td><span class="badge" style="color:${o.activa ? "var(--dia)" : "var(--s500)"};background:${o.activa ? "var(--dia-bg)" : "var(--s100)"}">${o.activa ? "Activa" : "Inactiva"}</span></td>
-      <td class="acc"><button class="btn sm" data-renombrar>${ico("pencil", "sm")}Renombrar</button> <button class="btn sm" data-toggle>${o.activa ? "Desactivar" : "Activar"}</button></td></tr>`).join("")
-      || '<tr><td colspan="5" class="muted" style="text-align:center;padding:32px">Todavía no hay organizaciones. Creá la primera.</td></tr>'}</tbody></table></div>
-    <p class="muted nota">Una organización inactiva deja de mostrarse en el panel, los reportes y las listas; sus datos se conservan.</p></div>`;
-  const redo = () => renderOrganizaciones(cont);
-  const pedirNombre = (titulo, actual, accion) => modal({ titulo, aceptar: "Guardar", html: `<label class="campo">Nombre<input type="text" name="nombre" value="${esc(actual)}" autofocus></label>`,
-    validar: async (dlg) => { const n = valor(dlg, "nombre"); if (!n) throw new Error("Ingresá un nombre."); await accion(n); } });
-  cont.querySelector("#o-nueva").onclick = async () => { if (await pedirNombre("Nueva organización", "", (n) => st.backend.crearOrg(n))) { await st.recargar(); toast("Organización creada"); } };
+      <td class="acc"><button class="btn sm" data-renombrar>${ico("pencil", "sm")}Editar</button> <button class="btn sm" data-toggle>${o.activa ? "Desactivar" : "Activar"}</button></td></tr>`).join("")
+      || '<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">Todavía no hay organizaciones. Creá la primera.</td></tr>'}</tbody></table></div>
+    <p class="muted nota">Una organización inactiva deja de mostrarse en el panel, los reportes y las listas; sus datos se conservan. Los subcontratistas se controlan como organizaciones separadas; el vínculo solo deja constancia de la unión.</p></div>`;
+  cont.querySelector("#o-nueva").onclick = async () => { if (await pedirOrg("Nueva organización", null, (d) => st.backend.crearOrg(d.nombre, { tipo: d.tipo, contratista_id: d.contratista_id }))) { await st.recargar(); toast("Organización creada"); } };
   cont.querySelectorAll("tr[data-id]").forEach((tr) => {
     const o = st.datos.orgs.find((x) => x.id === tr.dataset.id);
-    tr.querySelector("[data-renombrar]").onclick = async () => { if (await pedirNombre("Renombrar organización", o.nombre, (n) => st.backend.actualizarOrg(o.id, { nombre: n }))) { await st.recargar(); toast("Guardado"); } };
+    tr.querySelector("[data-renombrar]").onclick = async () => { if (await pedirOrg("Editar organización", o, (d) => st.backend.actualizarOrg(o.id, d))) { await st.recargar(); toast("Guardado"); } };
     tr.querySelector("[data-toggle]").onclick = (e) => conBoton(e.currentTarget, async () => { await st.backend.actualizarOrg(o.id, { activa: !o.activa }); await st.recargar(); toast(o.activa ? "Organización desactivada" : "Organización activada"); });
   });
+}
+/** Diálogo de alta/edición: nombre, tipo (empresa/persona) y empresa principal (si es subcontratista). `accion({nombre, tipo, contratista_id})`. */
+function pedirOrg(titulo, o, accion) {
+  const tieneSubs = o && subsDe(o.id).length > 0;
+  const candidatas = st.datos.orgs.filter((x) => !x.contratista_id && x.id !== o?.id);
+  return modal({ titulo, aceptar: "Guardar", html: `<label class="campo">Nombre<input type="text" name="nombre" value="${esc(o?.nombre ?? "")}" autofocus></label>
+    <label class="campo">Tipo<select name="tipo">${Object.entries(TIPOS_ORG).map(([k, l]) => `<option value="${k}"${tipoOrg(o) === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="campo">Subcontratista de<select name="contratista"${tieneSubs ? " disabled" : ""}><option value="">— Ninguna (organización independiente o empresa principal) —</option>
+      ${candidatas.map((x) => `<option value="${x.id}"${o?.contratista_id === x.id ? " selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>
+      <small class="muted">${tieneSubs ? "Tiene subcontratistas, así que no puede ser subcontratista de otra (solo un nivel)." : "Se controla por separado, pero queda vinculada a esa empresa en las listas e informes."}</small></label>`,
+    validar: async (dlg) => {
+      const nombre = valor(dlg, "nombre"); if (!nombre) throw new Error("Ingresá un nombre.");
+      const d = { nombre, tipo: valor(dlg, "tipo") || "empresa" };
+      if (!tieneSubs) d.contratista_id = valor(dlg, "contratista") || null;
+      await accion(d);
+    } });
 }
 
 // ---------- Usuarios ----------

@@ -182,6 +182,28 @@ test("organizaciones: crear y desactivar; la lista respeta el estado", async () 
   document.querySelectorAll("dialog").forEach((d) => d.remove());
 });
 
+test("organizaciones: subcontratistas (empresa o persona) vinculados a una empresa principal, un solo nivel", async () => {
+  const { be, cont } = await montar("admin");
+  renderOrganizaciones(cont);
+  q("#o-nueva", cont).click(); await espera();
+  poner(q("dialog [name=nombre]"), "Transportes SA"); poner(q("dialog [name=contratista]"), "o1"); await okModal(); await espera(20);
+  q("#o-nueva", cont).click(); await espera();
+  poner(q("dialog [name=nombre]"), "Juan Pérez"); poner(q("dialog [name=tipo]"), "persona"); poner(q("dialog [name=contratista]"), "o1"); await okModal(); await espera(20);
+  const t = be._bd.orgs.find((o) => o.nombre === "Transportes SA"), j = be._bd.orgs.find((o) => o.nombre === "Juan Pérez");
+  assert.equal(t.contratista_id, "o1"); assert.equal(t.tipo, "empresa");
+  assert.equal(j.contratista_id, "o1"); assert.equal(j.tipo, "persona");
+  renderOrganizaciones(cont);
+  assert.match(q("tr[data-id='o1']", cont).textContent, /Subcontratistas: Transportes SA.*Juan Pérez/s, "la principal lista a sus subcontratistas");
+  assert.match(q(`tr[data-id='${t.id}']`, cont).textContent, /Subcontratista de CMAS/, "el subcontratista indica su empresa principal");
+  // un solo nivel: un subcontratista no puede tener subcontratistas, ni la principal pasar a ser subcontratista
+  await assert.rejects(be.crearOrg("Sub de sub", { contratista_id: t.id }), /un nivel/);
+  await assert.rejects(be.actualizarOrg("o1", { contratista_id: t.id }), /subcontratistas|un nivel/);
+  await assert.rejects(be.actualizarOrg(t.id, { contratista_id: t.id }), /sí misma/);
+  // quitar el vínculo
+  await be.actualizarOrg(j.id, { contratista_id: null }); assert.equal(j.contratista_id, null);
+  document.querySelectorAll("dialog").forEach((d) => d.remove());
+});
+
 test("usuarios: el administrador crea una cuenta con validaciones", async () => {
   const { be, cont } = await montar("admin");
   await renderUsuarios(cont);

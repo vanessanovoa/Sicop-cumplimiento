@@ -11,7 +11,7 @@ const U = { admin: "00000000-0000-0000-0000-000000000001", trab: "00000000-0000-
 async function nuevaBd() {
   const db = new PGlite();
   await db.exec(sql("./sql/stub.sql"));
-  for (const f of ["001_schema", "002_rls", "003_funciones", "004_carga_masiva", "005_archivar_trabajador", "006_trazabilidad"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
+  for (const f of ["001_schema", "002_rls", "003_funciones", "004_carga_masiva", "005_archivar_trabajador", "006_trazabilidad", "007_subcontratistas"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
   await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated;
     grant usage on all sequences in schema public to authenticated;`);
   for (const [k, id] of Object.entries(U)) await db.exec(`insert into auth.users (id,email) values ('${id}','${k}@x.com')`);
@@ -203,4 +203,22 @@ test("trazabilidad: queda quién dio de alta, quién archivó y quién reactivó
   await como(db, "admin", () => db.query(`select public.importar_organizacion('${ORG}', $1::jsonb, 'a.xlsx')`,
     [JSON.stringify([{ tipo: "empleado", etiqueta: "Pérez Ana", identificador: "20111111112", documentos: [] }, { tipo: "empleado", etiqueta: "Nuevo", identificador: "20222222223", documentos: [] }])]));
   assert.equal((await db.query(`select creada_por c from entidades where identificador='20222222223'`)).rows[0].c, U.admin);
+});
+
+test("subcontratistas: varios por empresa (empresa o persona), un solo nivel, solo el administrador los vincula", async () => {
+  const db = await nuevaBd();
+  const org = async (nombre, extra = "") => (await db.query(`insert into organizaciones (nombre${extra ? ", " + extra.split("=")[0] : ""}) values ('${nombre}'${extra ? ", " + extra.split("=")[1] : ""}) returning id`)).rows[0].id;
+  const A = ORG;
+  const b = (await db.query(`insert into organizaciones (nombre, contratista_id) values ('Transportes SA', '${A}') returning id`)).rows[0].id;
+  const c = (await db.query(`insert into organizaciones (nombre, tipo, contratista_id) values ('Juan Pérez', 'persona', '${A}') returning id`)).rows[0].id;
+  assert.equal((await db.query(`select count(*)::int n from organizaciones where contratista_id='${A}'`)).rows[0].n, 2, "una empresa con varios subcontratistas");
+  await falla(db.query(`insert into organizaciones (nombre, contratista_id) values ('Sub de sub', '${b}')`), /un nivel/);
+  await falla(db.query(`update organizaciones set contratista_id='${b}' where id='${A}'`), /subcontratistas|un nivel/);
+  await falla(db.query(`update organizaciones set contratista_id=id where id='${c}'`), /sí misma/);
+  await falla(db.query(`insert into organizaciones (nombre, tipo) values ('X', 'otra')`), /organizaciones_tipo_chk|check/);
+  await db.query(`update organizaciones set contratista_id=null where id='${c}'`);
+  await como(db, "trab", () => falla(db.query(`update organizaciones set contratista_id='${A}' where id='${c}'`), /row-level|permission|0 rows|42501/i).catch(async () => {
+    assert.equal((await db.query(`select contratista_id from organizaciones where id='${c}'`)).rows[0].contratista_id, null, "el trabajador no puede vincular");
+  }));
+  assert.equal((await db.query(`select contratista_id from organizaciones where id='${c}'`)).rows[0].contratista_id, null);
 });

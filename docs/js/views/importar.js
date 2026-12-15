@@ -1,7 +1,7 @@
 // Importación semanal de Excel (solo administrador): el archivo reemplaza los datos de la organización elegida.
 import { nombreEmpresa, norm, VERSION_LECTOR } from "../loader.js";
 import { $, esc, ico, toast, conBoton } from "../util.js";
-import { st, orgsActivas, orgNombre, hayDatos } from "../estado.js";
+import { st, orgsActivas, orgNombre, orgEtiqueta, orgPorId, tipoOrg, hayDatos } from "../estado.js";
 import { puede } from "../permisos.js";
 import { descargarCopia, descargarPlantilla } from "../exportar.js";
 import { filasAEntidades, diffImportacion, TIPOS } from "../modelo.js";
@@ -26,6 +26,8 @@ const sugerirOrg = (empresa) => {
   const n = norm(empresa);
   return orgsActivas().find((o) => norm(o.nombre) === n)?.id ?? "";
 };
+// Tipo y empresa principal de una organización (columnas «Tipo de organización» y «Subcontratista de» del Excel).
+const infoOrg = (id) => { const o = orgPorId(id); return { tipo: o ? (tipoOrg(o) === "persona" ? "Persona" : "Empresa") : "", principal: orgPorId(o?.contratista_id)?.nombre ?? "" }; };
 // Nombre de quien creó/archivó/reactivó (vacío si no se sabe: entidades anteriores al registro).
 const usuarioNombre = (id) => { if (!id) return ""; const p = st.datos.perfiles.find((x) => x.user_id === id); return p ? (p.nombre || p.email) : "(usuario eliminado)"; };
 const ultimaImportacion = (orgId) => st.datos.importaciones.find((i) => i.org_id === orgId)?.fecha ?? null;
@@ -71,7 +73,7 @@ export function renderImportar(cont) {
     <div id="imp-lista" class="imp-lista">${archivos.map(cardArchivo).join("") || '<p class="muted">Todavía no elegiste archivos.</p>'}</div></div>
     ${puede(st.perfil.rol, "exportar") ? `<div class="card"><div class="card-head wrap"><div><h2>Exportar a Excel (copia de seguridad)</h2>
       <p class="muted">Descargá los datos cargados en tres hojas (Empleados, Vehículos y Proveedores), con la fecha de cada documento («NA» donde no hay fecha o no aplica) y los datos de cada empleado. Elegí <b>todas las empresas</b> o una sola. Se recomienda hacerlo <b>una vez por semana</b> como resguardo. El archivo tiene el mismo formato que acepta «Importar Excel», así que también sirve de plantilla para cargar una empresa nueva. No incluye lo archivado. Para una empresa nueva, descargá la <b>plantilla vacía</b>, completala (en «Empresa» poné su nombre; si queda vacío se usa el nombre del archivo) y subila acá.</p></div>
-      <div class="acciones"><select id="exp-org" aria-label="Empresa a exportar"><option value="">Todas las empresas</option>${orgs.map((o) => `<option value="${o.id}">${esc(o.nombre)}</option>`).join("")}</select>
+      <div class="acciones"><select id="exp-org" aria-label="Empresa a exportar"><option value="">Todas las empresas</option>${orgs.map((o) => `<option value="${o.id}">${esc(orgEtiqueta(o.id))}</option>`).join("")}</select>
       <button class="btn primary" id="exp-copia"${hayDatos() ? "" : " disabled"}>${ico("download", "sm")}Descargar copia (Excel)</button>
       <button class="btn" id="exp-plantilla">${ico("download", "sm")}Plantilla vacía (empresa nueva)</button></div></div></div>` : ""}`;
 
@@ -83,7 +85,7 @@ export function renderImportar(cont) {
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cont.querySelector("#archivos").click(); } });
 
   cont.querySelector("#exp-copia")?.addEventListener("click", (ev) => conBoton(ev.currentTarget, async () => {
-    const n = await descargarCopia(st.datos.entidades, st.datos.tipos, orgNombre, cont.querySelector("#exp-org").value, usuarioNombre);
+    const n = await descargarCopia(st.datos.entidades, st.datos.tipos, orgNombre, cont.querySelector("#exp-org").value, usuarioNombre, infoOrg);
     toast(`Copia de seguridad descargada: ${n} registro(s).`);
   }));
   cont.querySelector("#exp-plantilla")?.addEventListener("click", (ev) => conBoton(ev.currentTarget, async () => {
@@ -125,7 +127,7 @@ function cardArchivo(a) {
   const tiposTxt = a.tipos.map((t) => TIPOS[t].plural).join(", ") || "ninguno";
   return `<div class="imp-card" data-id="${a.id}"><div class="imp-top"><span class="dot${a.avisos.length ? " load" : ""}"></span>
     <div class="info"><b>${esc(a.nombre)}</b><small class="muted">${a.entidades.length} entidades · hojas: ${esc(tiposTxt)}</small></div>
-    <select aria-label="Organización de destino"><option value="">Elegí la organización…</option>${orgs.map((o) => `<option value="${o.id}"${a.orgId === o.id ? " selected" : ""}>${esc(o.nombre)}</option>`).join("")}</select>
+    <select aria-label="Organización de destino"><option value="">Elegí la organización…</option>${orgs.map((o) => `<option value="${o.id}"${a.orgId === o.id ? " selected" : ""}>${esc(orgEtiqueta(o.id))}</option>`).join("")}</select>
     ${!a.orgId ? `<button class="btn sm" data-crear>${ico("plus", "sm")}Crear “${esc(sug)}”</button>` : ""}
     <button class="btn sm" data-quitar aria-label="Quitar archivo">${ico("x", "sm")}</button></div>
     ${d ? `<div class="imp-stats"><div><b>${d.nuevas}</b><span>Nuevas</span></div><div><b>${d.actualizadas}</b><span>Se actualizan</span></div><div><b>${d.restauradas}</b><span>Se restauran</span></div>

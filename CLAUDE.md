@@ -127,13 +127,13 @@ Principios de diseño:
 
 ## 5. Base de datos (Supabase / Postgres)
 
-Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql`, `004_carga_masiva.sql`, `005_archivar_trabajador.sql`, `006_trazabilidad.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
+Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql`, `004_carga_masiva.sql`, `005_archivar_trabajador.sql`, `006_trazabilidad.sql`, `007_subcontratistas.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
 
 ### 5.1 Tablas (`001_schema.sql`)
 | Tabla | Columnas clave | Notas |
 |---|---|---|
 | `perfiles` | `user_id` (PK → `auth.users`, cascade), `email`, `nombre`, `rol` (`admin`/`trabajador`/`revisor`), `activo`, `debe_cambiar_clave`, `creado_en` | El **rol vive acá**, nunca en el cliente. |
-| `organizaciones` | `id` uuid, `nombre`, `activa`, `creada_en` | Índice único `lower(nombre)`. Catálogo manual (lo crea el admin). |
+| `organizaciones` | `id` uuid, `nombre`, `activa`, `creada_en`, `tipo` (`empresa`/`persona`), `contratista_id` → organizaciones | Índice único `lower(nombre)`. Catálogo manual (lo crea el admin). **Subcontratistas** (`007`): `contratista_id` = la empresa principal; una empresa puede tener varios subcontratistas (empresas o personas), **un solo nivel** (trigger `organizaciones_vinculo`: no a sí misma, la principal no puede ser subcontratista, un subcontratista no puede tener los suyos). Cada una se controla por separado (sus entidades, documentos e informes); el vínculo solo deja constancia de la unión. |
 | `tipos_documento` | `id`, `categoria` (`Empleados`/`Vehículos`/`Proveedores`), `nombre`, `requerido`, `orden`; único `(categoria,nombre)` | Catálogo para dar de alta entidades a mano (precarga los documentos). Sembrado con los documentos de §2.2. |
 | `entidades` | `id`, `org_id`→organizaciones, `tipo` (`empleado`/`vehiculo`/`proveedor`), `etiqueta`, `identificador`, `subgrupo`, `datos` jsonb, `creada_en`, `creada_por`, `archivada_en`, `archivada_por`, `reactivada_en`, `reactivada_por`, `actualizada_en`, `actualizada_por` | Unidad de edición. **Trazabilidad** (`006`): quién y cuándo la creó, archivó y reactivó; la ponen triggers de la base (no se puede falsear). Las entidades anteriores a la 006 no tienen `creada_por`. `datos` guarda los datos propios del empleado (Puesto, Área, Sucursal, fecha de nacimiento y de ingreso). **Índice único parcial** `(org_id, tipo, identificador) WHERE archivada_en IS NULL`. |
 | `documentos` | `id`, `entidad_id`→entidades (**on delete cascade**), `nombre`, `requerido`, `vencimiento` date null, `presentado`, `no_aplica`, `obs`, `actualizado_en`, `actualizado_por`; único `(entidad_id,nombre)` | Una fila por documento de la entidad. |
@@ -290,6 +290,9 @@ En Empleados y Vehículos, botón **Carga masiva**: elegir empresa, requisito (c
 ### 8.4 Usuarios (admin)
 Crear (nombre, correo, rol, contraseña inicial con generador), cambiar rol, desactivar/activar, restablecer clave. El usuario entra y debe elegir su contraseña. Desactivar banea en Auth y anula todos sus permisos por RLS.
 
+### 8.4b Subcontratistas (admin)
+En **Organizaciones**, al crear o editar una: **Tipo** (Empresa o Persona) y **Subcontratista de** (otra organización que no sea a su vez subcontratista). Una empresa puede tener varios subcontratistas. Cada uno se controla como organización separada (su propio Excel, entidades, documentos y requisitos, que pueden ser distintos); el vínculo deja constancia de la unión y se muestra en: la lista de Organizaciones (subcontratistas bajo su principal), el selector de destino y de exportación de Importar, la lista de **informes PDF**, la **portada del PDF** de cada empresa («Subcontratista de X» / «Subcontratistas: A (empresa), B (persona)») y la tabla «Por empresa» del PDF general (subcontratistas a continuación de su principal), y las columnas «Tipo de organización» y «Subcontratista de» del Excel exportado. **No se suman los porcentajes**: cada empresa tiene su propio cumplimiento. No se muestra todavía en las listas de entidades ni en el panel.
+
 ### 8.5 Parámetros (admin)
 Días de “Por vencer” (1–90), “usar fecha de hoy” o fecha de corte manual. Valen para **todos** (se guardan en `app_settings`).
 
@@ -298,7 +301,7 @@ En **Importar / Copia** (menú Administración), tarjeta «Exportar a Excel»: s
 - **Empleados**: Empresa, Apellido y nombre (una columna), CUIL, Distribuidora, Puesto, Área, Sucursal, Fecha de nacimiento, Fecha de ingreso, **una columna por documento con su vencimiento** (catálogo + extras), Pendiente de aprobación + registro.
 - **Vehículos**: Empresa, Dominio, Marca y modelo (una columna), Lugar de residencia, documentos, Pendiente de aprobación + registro.
 - **Proveedores**: Empresa, Requisito, Documento, columnas «Vencimiento …», Pendiente de aprobación + registro.
-- **Registro** (últimas columnas de cada hoja): Estado (**Activo / Archivado**), Creado el, Creado por, Archivado el, Archivado por, Reactivado el, Reactivado por (los nombres salen de `perfiles`; vacío si no se sabe). **Los requisitos agregados a mano** (p. ej. «Liquidación final», «Baja ARCA» al dar de baja) tienen su propia columna; salen de los documentos de cada entidad.
+- **Registro** (últimas columnas de cada hoja): Tipo de organización (Empresa/Persona), Subcontratista de (la empresa principal, si la tiene), Estado (**Activo / Archivado**), Creado el, Creado por, Archivado el, Archivado por, Reactivado el, Reactivado por (los nombres salen de `perfiles`; vacío si no se sabe). **Los requisitos agregados a mano** (p. ej. «Liquidación final», «Baja ARCA» al dar de baja) tienen su propia columna; salen de los documentos de cada entidad.
 Reglas (decisión del usuario): fechas reales de Excel (dd/mm/aaaa); **todo documento sin fecha sale «NA»** (excepto un pendiente de aprobación sin fecha, que queda vacío); «Pendiente de aprobación» lista los documentos pendientes separados por «;»; **sin estados calculados y sin Observaciones**. Ojo: un documento requerido sin fecha («faltante», que en el panel es Vencido) sale «NA», así que al volver a importar pasa a «no aplica».
 **El formato exportado es el que lee el importador** (`loader.js` lo detecta por «Apellido y nombre» / «Marca y modelo» / «Documento» sin «Documentos»; sigue aceptando el Excel de SICOP). La columna **Empresa** manda: un archivo con varias empresas se separa en una tarjeta por empresa en Importar; si queda vacía se usa el nombre del archivo. Las columnas que no son fijas ni «Pendiente de aprobación» se toman como documentos (el registro y «Estado» se ignoran; **una fila con Estado = Archivado no se importa**; los del catálogo con su «requerido»; el resto como requerido).
 **Plantilla vacía** (botón «Plantilla vacía (empresa nueva)», `plantilla_empresa_nueva.xlsx`): las tres hojas solo con encabezados, (sin las columnas de registro) para que una empresa nueva la complete y se suba en Importar.
@@ -308,7 +311,7 @@ El libro se arma en el navegador con SheetJS (`xlsx.mini.min.js`, cargado al ped
 
 ## 9. Pruebas
 
-Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **67 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`), **0 fallan**. Esas 3 fijan las cifras del Excel de muestra original (§2.4); con los Excel más nuevos del usuario las cifras y los avisos de fechas (hay dos años mal tipeados) son otros, así que no sirven como verificación con esos archivos.
+Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **71 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`), **0 fallan**. Esas 3 fijan las cifras del Excel de muestra original (§2.4); con los Excel más nuevos del usuario las cifras y los avisos de fechas (hay dos años mal tipeados) son otros, así que no sirven como verificación con esos archivos.
 
 | Archivo | Qué cubre |
 |---|---|
@@ -335,7 +338,7 @@ node scripts/build-icons.mjs        # regenera docs/vendor/icons.svg (lista de �
 python3 -m http.server --directory docs 8010   # servir en local (http://localhost:8010/?dev&rol=admin)
 
 # Regenerar el SQL único (tras cambiar migraciones)
-for f in 001_schema 002_rls 003_funciones 004_carga_masiva 005_archivar_trabajador 006_trazabilidad; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
+for f in 001_schema 002_rls 003_funciones 004_carga_masiva 005_archivar_trabajador 006_trazabilidad 007_subcontratistas; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
 
 # Edge Function (la CLI en modo agente exige --yes explícito del usuario)
 npx supabase login
@@ -369,6 +372,7 @@ npx supabase functions deploy usuarios-admin --no-verify-jwt --yes --remote=<ref
 **Hecho y funcionando**: sitio publicado; tablas, RLS y funciones creadas; función `usuarios-admin` desplegada (responde 403 sin admin); anónimo no ve nada; pruebas locales en verde.
 
 **Pendiente / a verificar**
+- **Ejecutar `007_subcontratistas.sql` en Supabase** (SQL Editor; segura de repetir). Sin ella no se pueden guardar el tipo ni el vínculo de una organización.
 - **Ejecutar `006_trazabilidad.sql` en Supabase** (SQL Editor; es seguro volver a correrla). Hasta entonces la app sigue funcionando (lee con `select *`), pero no se guarda quién creó ni reactivó una entidad y esas columnas del Excel salen vacías. Conviene ejecutarla antes de usar la exportación nueva.
 - ~~Ejecutar `005_archivar_trabajador.sql`~~ **Hecho** (el usuario lo ejecutó en Supabase el 2026-12-07): el trabajador ya puede archivar. No hizo falta nada más para los datos nuevos del empleado: `entidades.datos` ya existía. Los empleados ya cargados quedan sin puesto/área/etc. hasta que se completen en la ficha o se vuelva a importar el Excel (la importación pisa `datos`).
 - Crear el **primer administrador** en Authentication → Users (el usuario ya definió la cuenta y una clave inicial; **no se anotan en el repo**) y ejecutar `bootstrap_admin`; desactivar *Allow new users to sign up*; configurar *Site URL / Redirect URLs* con la URL de Pages. Decisión del usuario: las claves se cambian después (cuando se haga, usar *Mi cuenta*). Ojo: `bootstrap_admin` deja `debe_cambiar_clave = false`, así que el sistema **no** obliga a cambiarla en el primer ingreso (para forzarlo: `update public.perfiles set debe_cambiar_clave = true where lower(email) = lower('correo')`).
