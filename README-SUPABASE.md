@@ -19,6 +19,7 @@ En **SQL Editor** ejecutá, **en este orden y uno por vez**, el contenido de:
 3. `supabase/migrations/003_funciones.sql`
 4. `supabase/migrations/004_carga_masiva.sql`
 5. `supabase/migrations/005_archivar_trabajador.sql`
+6. `supabase/migrations/006_trazabilidad.sql`
 
 (O pegá de una sola vez `supabase/instalar-todo.sql`, que es la suma de todos, en una base nueva. Si la base ya existe, ejecutá solo los que falten.)
 

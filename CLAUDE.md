@@ -127,7 +127,7 @@ Principios de diseño:
 
 ## 5. Base de datos (Supabase / Postgres)
 
-Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql`, `004_carga_masiva.sql`, `005_archivar_trabajador.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
+Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls.sql`, `003_funciones.sql`, `004_carga_masiva.sql`, `005_archivar_trabajador.sql`, `006_trazabilidad.sql` en el SQL Editor (o pegando `supabase/instalar-todo.sql`, que es la concatenación). **Si se cambia una migración hay que regenerar `instalar-todo.sql`** (ver §10).
 
 ### 5.1 Tablas (`001_schema.sql`)
 | Tabla | Columnas clave | Notas |
@@ -135,7 +135,7 @@ Se crea ejecutando, **en orden**, `supabase/migrations/001_schema.sql`, `002_rls
 | `perfiles` | `user_id` (PK → `auth.users`, cascade), `email`, `nombre`, `rol` (`admin`/`trabajador`/`revisor`), `activo`, `debe_cambiar_clave`, `creado_en` | El **rol vive acá**, nunca en el cliente. |
 | `organizaciones` | `id` uuid, `nombre`, `activa`, `creada_en` | Índice único `lower(nombre)`. Catálogo manual (lo crea el admin). |
 | `tipos_documento` | `id`, `categoria` (`Empleados`/`Vehículos`/`Proveedores`), `nombre`, `requerido`, `orden`; único `(categoria,nombre)` | Catálogo para dar de alta entidades a mano (precarga los documentos). Sembrado con los documentos de §2.2. |
-| `entidades` | `id`, `org_id`→organizaciones, `tipo` (`empleado`/`vehiculo`/`proveedor`), `etiqueta`, `identificador`, `subgrupo`, `datos` jsonb, `archivada_en`, `archivada_por`, `creada_en`, `actualizada_en`, `actualizada_por` | Unidad de edición. `datos` guarda los datos propios del empleado (Puesto, Área, Sucursal, fecha de nacimiento y de ingreso). **Índice único parcial** `(org_id, tipo, identificador) WHERE archivada_en IS NULL`. |
+| `entidades` | `id`, `org_id`→organizaciones, `tipo` (`empleado`/`vehiculo`/`proveedor`), `etiqueta`, `identificador`, `subgrupo`, `datos` jsonb, `creada_en`, `creada_por`, `archivada_en`, `archivada_por`, `reactivada_en`, `reactivada_por`, `actualizada_en`, `actualizada_por` | Unidad de edición. **Trazabilidad** (`006`): quién y cuándo la creó, archivó y reactivó; la ponen triggers de la base (no se puede falsear). Las entidades anteriores a la 006 no tienen `creada_por`. `datos` guarda los datos propios del empleado (Puesto, Área, Sucursal, fecha de nacimiento y de ingreso). **Índice único parcial** `(org_id, tipo, identificador) WHERE archivada_en IS NULL`. |
 | `documentos` | `id`, `entidad_id`→entidades (**on delete cascade**), `nombre`, `requerido`, `vencimiento` date null, `presentado`, `no_aplica`, `obs`, `actualizado_en`, `actualizado_por`; único `(entidad_id,nombre)` | Una fila por documento de la entidad. |
 | `importaciones` | `id`, `org_id`, `archivo`, `por`, `fecha`, `resumen` jsonb | **No es historia de datos**: solo sirve para “última importación” y para detectar ediciones manuales posteriores. |
 | `app_settings` | `id` (siempre 1, `check (id=1)`), `umbral_por_vencer` (1–90, def. 15), `usar_fecha_hoy`, `fecha_corte` | Parámetros globales. |
@@ -180,7 +180,7 @@ La misma matriz está en `docs/js/permisos.js` (`puede(rol, accion)`) y se prueb
 - RLS **habilitado en todas las tablas**. Lectura (`select`): cualquier usuario activo (en `perfiles` también la propia fila).
 - Escritura directa: `organizaciones`, `tipos_documento`, `app_settings` (update) solo admin. `entidades` insert/update por `puedo_editar()`; **delete solo admin y solo si está archivada**. `documentos` insert/update/delete por `puedo_editar()`. `perfiles` e `importaciones` **sin escritura desde el cliente** (solo la Edge Function con `service_role` y las funciones `security definer`).
 - Políticas `to authenticated`; **anon no accede a nada**.
-- **Trigger `entidades_guardia`** (before update; versión vigente en `005_archivar_trabajador.sql`): **archivar** (activa → archivada) lo puede hacer admin o trabajador (queda a nombre de quien lo hizo: `archivada_por := auth.uid()`); **restaurar** o tocar una ya archivada, solo admin; nadie puede cambiar `org_id` ni `tipo`; sella `actualizada_en`/`actualizada_por`.
+- **Trigger `entidades_alta`** (before insert, `006`): `creada_por := auth.uid()`. **Trigger `entidades_guardia`** (before update; versión vigente en `006_trazabilidad.sql`, que suma a lo de `005` la **reactivación**: al pasar de archivada a activa —restaurar o importar— sella `reactivada_en`/`reactivada_por`, y `creada_*` no se pueden cambiar): **archivar** (activa → archivada) lo puede hacer admin o trabajador (queda a nombre de quien lo hizo: `archivada_por := auth.uid()`); **restaurar** o tocar una ya archivada, solo admin; nadie puede cambiar `org_id` ni `tipo`; sella `actualizada_en`/`actualizada_por`.
 - **Trigger `documentos_sello`**: sella `actualizado_en`/`actualizado_por`.
 - `clave_cambiada()`: el usuario baja su propio `debe_cambiar_clave`.
 - `bootstrap_admin(email)`: promueve al primer admin; **falla si ya existe uno**; `revoke` a public/anon/authenticated (solo se ejecuta desde el SQL Editor).
@@ -293,22 +293,27 @@ Crear (nombre, correo, rol, contraseña inicial con generador), cambiar rol, des
 ### 8.5 Parámetros (admin)
 Días de “Por vencer” (1–90), “usar fecha de hoy” o fecha de corte manual. Valen para **todos** (se guardan en `app_settings`).
 
-### 8.6 Copia de seguridad en Excel (admin)
-En **Importar / Copia** (menú Administración), tarjeta «Copia de seguridad en Excel» → **Descargar copia (Excel)**; la idea es hacerlo **una vez por semana** y guardar el archivo. Genera `copia_seguridad_AAAAMMDD.xlsx` con tres hojas simples (fila de encabezado + una fila por registro, con filtro automático):
-- **Empleados**: Empresa, Apellido y nombre, CUIL, Distribuidora, Puesto, Área, Sucursal, Fecha de nacimiento, Fecha de ingreso, **una columna por documento con su fecha de vencimiento** (los del catálogo + los extra), Pendiente de aprobación, Observaciones, Archivado el.
-- **Vehículos**: Empresa, Dominio, Marca y modelo, Lugar de residencia, documentos (VTV, Póliza, Cuota…), Pendiente de aprobación, Observaciones, Archivado el.
-- **Proveedores**: Empresa, Requisito, Documento, columnas de vencimiento, Pendiente de aprobación, Observaciones, Archivado el.
-Son **datos tal cual se cargaron**: fechas reales de Excel (dd/mm/aaaa), «NA» donde el documento no aplica, y **sin estados calculados** (no dice Vencido / Por vencer). Incluye las entidades archivadas (con su fecha de archivo) y todas las empresas. El libro se arma en el navegador con SheetJS (`xlsx.mini.min.js`, cargado solo al pedir la copia). No es un respaldo de la base (usuarios, importaciones, ajustes): es un resguardo de los datos. No hay función de «restaurar desde la copia».
+### 8.6 Exportar a Excel y plantilla (admin)
+En **Importar / Copia** (menú Administración), tarjeta «Exportar a Excel»: se elige **todas las empresas** o **una sola** y **Descargar copia (Excel)** (`copia_seguridad_AAAAMMDD.xlsx`, o `<Empresa>_AAAAMMDD.xlsx` si es una). La idea es hacerlo **una vez por semana** como resguardo. Tres hojas simples (encabezado + una fila por registro **activo o archivado**, con filtro automático):
+- **Empleados**: Empresa, Apellido y nombre (una columna), CUIL, Distribuidora, Puesto, Área, Sucursal, Fecha de nacimiento, Fecha de ingreso, **una columna por documento con su vencimiento** (catálogo + extras), Pendiente de aprobación + registro.
+- **Vehículos**: Empresa, Dominio, Marca y modelo (una columna), Lugar de residencia, documentos, Pendiente de aprobación + registro.
+- **Proveedores**: Empresa, Requisito, Documento, columnas «Vencimiento …», Pendiente de aprobación + registro.
+- **Registro** (últimas columnas de cada hoja): Estado (**Activo / Archivado**), Creado el, Creado por, Archivado el, Archivado por, Reactivado el, Reactivado por (los nombres salen de `perfiles`; vacío si no se sabe). **Los requisitos agregados a mano** (p. ej. «Liquidación final», «Baja ARCA» al dar de baja) tienen su propia columna; salen de los documentos de cada entidad.
+Reglas (decisión del usuario): fechas reales de Excel (dd/mm/aaaa); **todo documento sin fecha sale «NA»** (excepto un pendiente de aprobación sin fecha, que queda vacío); «Pendiente de aprobación» lista los documentos pendientes separados por «;»; **sin estados calculados y sin Observaciones**. Ojo: un documento requerido sin fecha («faltante», que en el panel es Vencido) sale «NA», así que al volver a importar pasa a «no aplica».
+**El formato exportado es el que lee el importador** (`loader.js` lo detecta por «Apellido y nombre» / «Marca y modelo» / «Documento» sin «Documentos»; sigue aceptando el Excel de SICOP). La columna **Empresa** manda: un archivo con varias empresas se separa en una tarjeta por empresa en Importar; si queda vacía se usa el nombre del archivo. Las columnas que no son fijas ni «Pendiente de aprobación» se toman como documentos (el registro y «Estado» se ignoran; **una fila con Estado = Archivado no se importa**; los del catálogo con su «requerido»; el resto como requerido).
+**Plantilla vacía** (botón «Plantilla vacía (empresa nueva)», `plantilla_empresa_nueva.xlsx`): las tres hojas solo con encabezados, (sin las columnas de registro) para que una empresa nueva la complete y se suba en Importar.
+El libro se arma en el navegador con SheetJS (`xlsx.mini.min.js`, cargado al pedirlo). No es un respaldo de la base (usuarios, importaciones, ajustes). No hay función de «restaurar desde la copia».
+
 ---
 
 ## 9. Pruebas
 
-Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **63 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`), **0 fallan**. Esas 3 fijan las cifras del Excel de muestra original (§2.4); con los Excel más nuevos del usuario las cifras y los avisos de fechas (hay dos años mal tipeados) son otros, así que no sirven como verificación con esos archivos.
+Comando: `SICOP_MUESTRA="/ruta/al/Excel.xlsx" npm test` (`node --test tests/`). Sin `SICOP_MUESTRA` se saltean las pruebas que usan el Excel real. Hoy: **67 pruebas** (3 usan el Excel real y se saltean sin `SICOP_MUESTRA`), **0 fallan**. Esas 3 fijan las cifras del Excel de muestra original (§2.4); con los Excel más nuevos del usuario las cifras y los avisos de fechas (hay dos años mal tipeados) son otros, así que no sirven como verificación con esos archivos.
 
 | Archivo | Qué cubre |
 |---|---|
 | `tests/loader.test.mjs` | Límites del motor de reglas, nombre de empresa, **cifras del Excel de muestra** (§2.4), `limpiarLibro` idéntico al original y rápido. |
-| `tests/exportar.test.mjs` | Copia de seguridad: hojas y columnas, orden, fechas reales de Excel, «NA», pendientes, archivados, sin estados calculados, ida y vuelta del `.xlsx`. |
+| `tests/exportar.test.mjs` | Exportación: hojas y columnas, orden, fechas reales de Excel, «NA», pendientes, sin archivados ni estados calculados, **ida y vuelta** (lo exportado se importa igual), plantilla vacía, nombre del archivo. |
 | `tests/modelo.test.mjs` | **Paridad** Excel→entidades→filas (358 registros idénticos, sin avisos), conversión de celdas, claves, repetidos, `diffImportacion`, CUIL/dominio/clave, **matriz de permisos**. |
 | `tests/report.test.mjs` | El PDF se genera con sus 4 partes (portada, vencidos, por vencer, pendientes). |
 | `tests/rls.test.mjs` + `tests/sql/stub.sql` | Migraciones reales sobre **PGlite** (Postgres en WASM) con auth/roles simulados: lectura por rol (inactivo y anónimo no ven), escritura directa, no escalada de rol, archivar/eliminar, importación (crea/actualiza/archiva/restaura/atómica/`p_tipos`), `guardar_entidad` (optimista, permisos, duplicados), `bootstrap_admin`. |
@@ -330,7 +335,7 @@ node scripts/build-icons.mjs        # regenera docs/vendor/icons.svg (lista de �
 python3 -m http.server --directory docs 8010   # servir en local (http://localhost:8010/?dev&rol=admin)
 
 # Regenerar el SQL único (tras cambiar migraciones)
-for f in 001_schema 002_rls 003_funciones 004_carga_masiva 005_archivar_trabajador; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
+for f in 001_schema 002_rls 003_funciones 004_carga_masiva 005_archivar_trabajador 006_trazabilidad; do echo "-- ===== $f.sql ====="; cat supabase/migrations/$f.sql; echo; done > supabase/instalar-todo.sql
 
 # Edge Function (la CLI en modo agente exige --yes explícito del usuario)
 npx supabase login
@@ -364,6 +369,7 @@ npx supabase functions deploy usuarios-admin --no-verify-jwt --yes --remote=<ref
 **Hecho y funcionando**: sitio publicado; tablas, RLS y funciones creadas; función `usuarios-admin` desplegada (responde 403 sin admin); anónimo no ve nada; pruebas locales en verde.
 
 **Pendiente / a verificar**
+- **Ejecutar `006_trazabilidad.sql` en Supabase** (SQL Editor; es seguro volver a correrla). Hasta entonces la app sigue funcionando (lee con `select *`), pero no se guarda quién creó ni reactivó una entidad y esas columnas del Excel salen vacías. Conviene ejecutarla antes de usar la exportación nueva.
 - ~~Ejecutar `005_archivar_trabajador.sql`~~ **Hecho** (el usuario lo ejecutó en Supabase el 2026-12-07): el trabajador ya puede archivar. No hizo falta nada más para los datos nuevos del empleado: `entidades.datos` ya existía. Los empleados ya cargados quedan sin puesto/área/etc. hasta que se completen en la ficha o se vuelva a importar el Excel (la importación pisa `datos`).
 - Crear el **primer administrador** en Authentication → Users (el usuario ya definió la cuenta y una clave inicial; **no se anotan en el repo**) y ejecutar `bootstrap_admin`; desactivar *Allow new users to sign up*; configurar *Site URL / Redirect URLs* con la URL de Pages. Decisión del usuario: las claves se cambian después (cuando se haga, usar *Mi cuenta*). Ojo: `bootstrap_admin` deja `debe_cambiar_clave = false`, así que el sistema **no** obliga a cambiarla en el primer ingreso (para forzarlo: `update public.perfiles set debe_cambiar_clave = true where lower(email) = lower('correo')`).
 - **Prueba end-to-end real** con las tres cuentas (admin, trabajador, revisor), importación del Excel, edición, archivado, PDF.

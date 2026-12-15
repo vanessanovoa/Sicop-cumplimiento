@@ -3,7 +3,7 @@ import { nombreEmpresa, norm, VERSION_LECTOR } from "../loader.js";
 import { $, esc, ico, toast, conBoton } from "../util.js";
 import { st, orgsActivas, orgNombre, hayDatos } from "../estado.js";
 import { puede } from "../permisos.js";
-import { descargarCopia } from "../exportar.js";
+import { descargarCopia, descargarPlantilla } from "../exportar.js";
 import { filasAEntidades, diffImportacion, TIPOS } from "../modelo.js";
 import { confirmar, modal, valor } from "../ui/modal.js";
 
@@ -22,10 +22,12 @@ function parsear(buffer, nombre) {
   }
   return new Promise((resolve, reject) => { const id = ++seq; esperando.set(id, { resolve, reject }); worker.postMessage({ id, buffer, nombre, empresa: "" }, [buffer]); });
 }
-const sugerirOrg = (nombre) => {
-  const n = norm(nombreEmpresa(nombre));
+const sugerirOrg = (empresa) => {
+  const n = norm(empresa);
   return orgsActivas().find((o) => norm(o.nombre) === n)?.id ?? "";
 };
+// Nombre de quien creó/archivó/reactivó (vacío si no se sabe: entidades anteriores al registro).
+const usuarioNombre = (id) => { if (!id) return ""; const p = st.datos.perfiles.find((x) => x.user_id === id); return p ? (p.nombre || p.email) : "(usuario eliminado)"; };
 const ultimaImportacion = (orgId) => st.datos.importaciones.find((i) => i.org_id === orgId)?.fecha ?? null;
 const existentesDe = (orgId) => st.datos.entidades.filter((e) => e.org_id === orgId);
 const calcDiff = (a) => a.orgId ? diffImportacion(a.entidades, existentesDe(a.orgId), ultimaImportacion(a.orgId)) : null;
@@ -35,12 +37,23 @@ export async function procesar(lista, redo) {
   const xl = [...lista].filter((f) => /\.xls[xm]$/i.test(f.name));
   if (lista.length && !xl.length) return toast("Solo se admiten archivos Excel (.xlsx).", "error");
   for (const f of xl) {
-    const a = { id: ++seq, nombre: f.name, estado: "leyendo", entidades: [], avisos: [], tipos: [], orgId: "" };
+    const a = { id: ++seq, nombre: f.name, empresa: nombreEmpresa(f.name), estado: "leyendo", entidades: [], avisos: [], tipos: [], orgId: "" };
     archivos.unshift(a); redo();
     try {
       const r = await parsear(await f.arrayBuffer(), f.name);
-      const { entidades, avisos } = filasAEntidades(r.filas);
-      Object.assign(a, { estado: "listo", entidades, avisos: [...r.avisos, ...avisos], tipos: [...new Set(entidades.map((e) => e.tipo))], orgId: sugerirOrg(f.name) });
+      // Un archivo con la columna «Empresa» puede traer varias empresas: se arma una tarjeta por empresa.
+      const grupos = new Map();
+      for (const fila of r.filas) { const k = fila.empresa || a.empresa; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(fila); }
+      if (!grupos.size) grupos.set(a.empresa, []);
+      const extra = [];
+      [...grupos].forEach(([empresa, filas], i) => {
+        const destino = i === 0 ? a : { id: ++seq, estado: "leyendo", entidades: [], avisos: [], tipos: [], orgId: "" };
+        const { entidades, avisos } = filasAEntidades(filas);
+        Object.assign(destino, { nombre: grupos.size > 1 ? `${f.name} · ${empresa}` : f.name, empresa, estado: "listo", entidades,
+          avisos: [...(i === 0 ? r.avisos : []), ...avisos], tipos: [...new Set(entidades.map((e) => e.tipo))], orgId: sugerirOrg(empresa) });
+        if (i > 0) extra.push(destino);
+      });
+      archivos.splice(archivos.indexOf(a) + 1, 0, ...extra);
     } catch (e) { Object.assign(a, { estado: "error", error: e.message }); }
     redo();
   }
@@ -56,9 +69,11 @@ export function renderImportar(cont) {
       <span class="muted">Formato .xlsx · podés seleccionar varios a la vez · se procesan en tu navegador</span>
       <input id="archivos" type="file" accept=".xlsx,.xlsm" multiple hidden></label>
     <div id="imp-lista" class="imp-lista">${archivos.map(cardArchivo).join("") || '<p class="muted">Todavía no elegiste archivos.</p>'}</div></div>
-    ${puede(st.perfil.rol, "exportar") ? `<div class="card"><div class="card-head wrap"><div><h2>Copia de seguridad en Excel</h2>
-      <p class="muted">Descargá todos los datos cargados (empleados, vehículos y proveedores de todas las empresas) en tablas simples, con la fecha de cada documento y los datos de cada empleado (puesto, área, sucursal, fecha de nacimiento y de ingreso). Se recomienda hacerlo <b>una vez por semana</b> y guardar el archivo como resguardo.</p></div>
-      <div class="acciones"><button class="btn primary" id="exp-copia"${hayDatos() ? "" : " disabled"}>${ico("download", "sm")}Descargar copia (Excel)</button></div></div></div>` : ""}`;
+    ${puede(st.perfil.rol, "exportar") ? `<div class="card"><div class="card-head wrap"><div><h2>Exportar a Excel (copia de seguridad)</h2>
+      <p class="muted">Descargá los datos cargados en tres hojas (Empleados, Vehículos y Proveedores), con la fecha de cada documento («NA» donde no hay fecha o no aplica) y los datos de cada empleado. Elegí <b>todas las empresas</b> o una sola. Se recomienda hacerlo <b>una vez por semana</b> como resguardo. El archivo tiene el mismo formato que acepta «Importar Excel», así que también sirve de plantilla para cargar una empresa nueva. No incluye lo archivado. Para una empresa nueva, descargá la <b>plantilla vacía</b>, completala (en «Empresa» poné su nombre; si queda vacío se usa el nombre del archivo) y subila acá.</p></div>
+      <div class="acciones"><select id="exp-org" aria-label="Empresa a exportar"><option value="">Todas las empresas</option>${orgs.map((o) => `<option value="${o.id}">${esc(o.nombre)}</option>`).join("")}</select>
+      <button class="btn primary" id="exp-copia"${hayDatos() ? "" : " disabled"}>${ico("download", "sm")}Descargar copia (Excel)</button>
+      <button class="btn" id="exp-plantilla">${ico("download", "sm")}Plantilla vacía (empresa nueva)</button></div></div></div>` : ""}`;
 
   const drop = cont.querySelector("#drop"), redo = recargarVista;
   cont.querySelector("#archivos").onchange = (e) => { procesar(e.target.files, redo); e.target.value = ""; };
@@ -68,8 +83,12 @@ export function renderImportar(cont) {
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cont.querySelector("#archivos").click(); } });
 
   cont.querySelector("#exp-copia")?.addEventListener("click", (ev) => conBoton(ev.currentTarget, async () => {
-    const n = await descargarCopia(st.datos.entidades, st.datos.tipos, orgNombre);
+    const n = await descargarCopia(st.datos.entidades, st.datos.tipos, orgNombre, cont.querySelector("#exp-org").value, usuarioNombre);
     toast(`Copia de seguridad descargada: ${n} registro(s).`);
+  }));
+  cont.querySelector("#exp-plantilla")?.addEventListener("click", (ev) => conBoton(ev.currentTarget, async () => {
+    await descargarPlantilla(st.datos.tipos);
+    toast("Plantilla descargada.");
   }));
   cont.querySelectorAll("[data-id]").forEach((el) => {
     const a = archivos.find((x) => x.id === +el.dataset.id);
@@ -102,7 +121,7 @@ function cardArchivo(a) {
     return `<div class="imp-card hecho" data-id="${a.id}"><div class="imp-top"><span class="dot"></span><div class="info"><b>${esc(a.nombre)}</b>
       <small class="muted">Importado en ${esc(orgNombre(a.orgId))}: ${r.nuevas} nuevas · ${r.actualizadas} actualizadas · ${r.restauradas} restauradas · ${r.archivadas} archivadas · ${r.fechas} fechas modificadas en ${r.conCambios} entidades (${r.sinCambios} sin cambios)</small></div><button class="btn sm" data-quitar>Quitar</button></div></div>`;
   }
-  const d = calcDiff(a), orgs = orgsActivas(), sug = nombreEmpresa(a.nombre);
+  const d = calcDiff(a), orgs = orgsActivas(), sug = a.empresa;
   const tiposTxt = a.tipos.map((t) => TIPOS[t].plural).join(", ") || "ninguno";
   return `<div class="imp-card" data-id="${a.id}"><div class="imp-top"><span class="dot${a.avisos.length ? " load" : ""}"></span>
     <div class="info"><b>${esc(a.nombre)}</b><small class="muted">${a.entidades.length} entidades · hojas: ${esc(tiposTxt)}</small></div>
@@ -123,7 +142,7 @@ function cardArchivo(a) {
 }
 
 async function crearOrgDesde(a, redo) {
-  const sug = nombreEmpresa(a.nombre);
+  const sug = a.empresa;
   const ok = await modal({ titulo: "Crear organización", aceptar: "Crear", html: `<label class="campo">Nombre<input type="text" name="nombre" value="${esc(sug)}" autofocus></label>`,
     validar: async (dlg) => { const n = valor(dlg, "nombre"); if (!n) throw new Error("Ingresá un nombre."); const o = await st.backend.crearOrg(n); a.orgId = o.id; } });
   if (ok) { await st.recargar(); redo(); }

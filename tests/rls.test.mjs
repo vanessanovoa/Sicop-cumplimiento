@@ -11,7 +11,7 @@ const U = { admin: "00000000-0000-0000-0000-000000000001", trab: "00000000-0000-
 async function nuevaBd() {
   const db = new PGlite();
   await db.exec(sql("./sql/stub.sql"));
-  for (const f of ["001_schema", "002_rls", "003_funciones", "004_carga_masiva", "005_archivar_trabajador"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
+  for (const f of ["001_schema", "002_rls", "003_funciones", "004_carga_masiva", "005_archivar_trabajador", "006_trazabilidad"]) await db.exec(sql(`../supabase/migrations/${f}.sql`));
   await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated;
     grant usage on all sequences in schema public to authenticated;`);
   for (const [k, id] of Object.entries(U)) await db.exec(`insert into auth.users (id,email) values ('${id}','${k}@x.com')`);
@@ -179,4 +179,28 @@ test("carga_masiva_documento: crea y actualiza en bloque, con permisos y atomici
   await falla(masiva("trab", ids, null), /fecha o una marca/);
   await falla(masiva("trab", [ids[0], "99999999-9999-9999-9999-999999999999"], "2040-01-01"), /no existe/);
   assert.equal((await db.query("select to_char(vencimiento,'YYYY-MM-DD') f from documentos where nombre='Cuota' and entidad_id=$1", [ids[0]])).rows[0].f, "2032-01-01"); // lo fallido no tocó nada
+});
+
+test("trazabilidad: queda quién dio de alta, quién archivó y quién reactivó (y cuándo); no se puede falsear", async () => {
+  const db = await nuevaBd();
+  const id = await como(db, "trab", async () => (await db.query(`select public.guardar_entidad(null, '${ORG}', null, $1::jsonb) id`,
+    [JSON.stringify({ tipo: "empleado", etiqueta: "Pérez Ana", identificador: "20111111112", documentos: [] })])).rows[0].id);
+  const fila = async () => (await db.query(`select creada_por c, archivada_por a, reactivada_por r, reactivada_en re, archivada_en ae from entidades where id=$1`, [id])).rows[0];
+  let f = await fila();
+  assert.equal(f.c, U.trab); assert.equal(f.r, null);
+  await como(db, "trab", () => db.query(`select public.archivar_entidad($1, true)`, [id]));
+  f = await fila(); assert.equal(f.a, U.trab); assert.ok(f.ae);
+  await como(db, "admin", () => db.query(`select public.archivar_entidad($1, false)`, [id]));
+  f = await fila(); assert.equal(f.r, U.admin); assert.ok(f.re); assert.equal(f.ae, null); assert.equal(f.c, U.trab, "el alta no cambia");
+  await como(db, "admin", () => db.query(`update entidades set creada_por=$2, reactivada_por=$2 where id=$1`, [id, U.rev]));
+  f = await fila(); assert.equal(f.c, U.trab, "no se puede cambiar quién la creó"); assert.equal(f.r, U.admin);
+  // restaurada por importación: también queda la reactivación
+  await como(db, "trab", () => db.query(`select public.archivar_entidad($1, true)`, [id]));
+  await como(db, "admin", () => db.query(`select public.importar_organizacion('${ORG}', $1::jsonb, 'a.xlsx')`,
+    [JSON.stringify([{ tipo: "empleado", etiqueta: "Pérez Ana", identificador: "20111111112", documentos: [] }])]));
+  f = await fila(); assert.equal(f.ae, null); assert.equal(f.r, U.admin);
+  // una entidad creada por importación queda a nombre del administrador
+  await como(db, "admin", () => db.query(`select public.importar_organizacion('${ORG}', $1::jsonb, 'a.xlsx')`,
+    [JSON.stringify([{ tipo: "empleado", etiqueta: "Pérez Ana", identificador: "20111111112", documentos: [] }, { tipo: "empleado", etiqueta: "Nuevo", identificador: "20222222223", documentos: [] }])]));
+  assert.equal((await db.query(`select creada_por c from entidades where identificador='20222222223'`)).rows[0].c, U.admin);
 });

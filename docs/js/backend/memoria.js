@@ -39,7 +39,7 @@ export function crearBackendMemoria(sem = {}) {
       if (id && (!e || e.archivada_en)) throw new ErrorBackend("La entidad no existe o está archivada");
       if (e && esperada && e.actualizada_en !== esperada) throw new ErrorBackend("Otra persona modificó este registro mientras lo editabas. Se recargaron los datos; revisá y volvé a intentar.", "conflicto");
       unico(e ? e.org_id : org_id, e ? e.tipo : ent.tipo, ent.identificador, id);
-      if (!e) { e = { id: uuid(), org_id, tipo: ent.tipo, archivada_en: null, creada_en: ahora() }; bd.entidades.push(e); }
+      if (!e) { e = { id: uuid(), org_id, tipo: ent.tipo, archivada_en: null, creada_en: ahora(), creada_por: perfil.user_id }; bd.entidades.push(e); }
       Object.assign(e, { etiqueta: ent.etiqueta, identificador: ent.identificador, subgrupo: ent.subgrupo || "", datos: ent.datos || {},
         documentos: aDocs(ent.documentos || [], e.id), actualizada_en: ahora(), actualizada_por: perfil.user_id });
       return e.id;
@@ -66,6 +66,7 @@ export function crearBackendMemoria(sem = {}) {
       const e = entidad(id);
       // Archivar una activa: admin o trabajador. Restaurar (o tocar una ya archivada): solo admin.
       if (!puede(rol(), archivar && !e?.archivada_en ? "archivarEntidad" : "restaurarEntidad")) denegar();
+      if (!archivar && e.archivada_en) { e.reactivada_en = ahora(); e.reactivada_por = perfil.user_id; }
       e.archivada_en = archivar ? ahora() : null; e.archivada_por = archivar ? perfil.user_id : null; e.actualizada_en = ahora();
     },
     async eliminar(id) {
@@ -80,8 +81,8 @@ export function crearBackendMemoria(sem = {}) {
       for (const n of entidades) {
         let e = bd.entidades.filter((x) => x.org_id === orgId && x.tipo === n.tipo && x.identificador === n.identificador)
           .sort((a, b) => (a.archivada_en ? 1 : 0) - (b.archivada_en ? 1 : 0))[0];
-        if (!e) { e = { id: uuid(), org_id: orgId, tipo: n.tipo, identificador: n.identificador, archivada_en: null, creada_en: t }; bd.entidades.push(e); r.nuevas++; }
-        else if (e.archivada_en) r.restauradas++; else r.actualizadas++;
+        if (!e) { e = { id: uuid(), org_id: orgId, tipo: n.tipo, identificador: n.identificador, archivada_en: null, creada_en: t, creada_por: perfil.user_id }; bd.entidades.push(e); r.nuevas++; }
+        else if (e.archivada_en) { r.restauradas++; e.reactivada_en = t; e.reactivada_por = perfil.user_id; } else r.actualizadas++;
         Object.assign(e, { etiqueta: n.etiqueta, subgrupo: n.subgrupo || "", datos: n.datos || {}, archivada_en: null, archivada_por: null,
           documentos: aDocs(n.documentos, e.id), actualizada_en: t, actualizada_por: perfil.user_id });
         r.documentos += n.documentos.length; vistas.add(e.id);

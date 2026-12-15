@@ -8,7 +8,7 @@ export const EMPLEADOS = "Empleados", PROVEEDORES = "Proveedores", VEHICULOS = "
  * (un lector viejo cargaría los empleados sin los datos nuevos y la importación pisaría lo ya cargado).
  * SUBIRLA cada vez que cambie lo que produce leerExcel, y correr `npm run build`.
  */
-export const VERSION_LECTOR = 2;
+export const VERSION_LECTOR = 3;
 
 // [nombre mostrado, encabezados normalizados aceptados, requerido]
 // Manual de seguridad, RA-4, Anexo V y Recibo de sueldo ya no son requeridos
@@ -77,8 +77,28 @@ const resolverDocs = (cab, docs) => docs.map(([n, al, req]) => [n, col(cab, ...a
 const hojaPorClave = (wb, clave) => wb.SheetNames.find((n) => norm(n).includes(clave));
 // Indicador de pendiente: celda inmediatamente a la izquierda del documento, si no tiene cabecera.
 const flag = (f, c, cols) => c - 1 >= 1 && !cols.has(c - 1) && c - 1 <= f.length && esPendiente(f[c - 2]);
-const items = (f, docs, cols, base) => docs.map(([nombre, c, req]) =>
-  ({ ...base, documento: nombre, valor: c <= f.length ? f[c - 1] : null, flag: flag(f, c, cols), requerido: req }));
+// `pend` (formato de la app): conjunto de nombres normalizados marcados en «Pendiente de aprobación»; si no, el indicador a la izquierda (formato SICOP).
+const items = (f, docs, cols, base, pend) => docs.map(([nombre, c, req]) =>
+  ({ ...base, documento: nombre, valor: c <= f.length ? f[c - 1] : null, flag: pend ? pend.has(norm(nombre)) : flag(f, c, cols), requerido: req }));
+
+// Formato de la app (el mismo que genera exportar.js): una columna «Empresa», una por documento y «Pendiente de aprobación» (nombres separados por «;»).
+const PENDIENTE = "pendiente de aprobacion";
+/** Columnas de documentos = las que no son fijas ni la de pendientes: [[col, encabezado]]. */
+const columnasLibres = (h, fijas) => Object.entries(h.cabOrig).map(([c, t]) => [+c, t])
+  .filter(([, t]) => { const n = norm(t); return n !== PENDIENTE && !fijas.includes(n); });
+/** Documentos del catálogo por cualquier alias (toman su nombre y su «requerido»); el resto se carga como requerido. */
+const docsLibres = (h, fijas, catalogo) => columnasLibres(h, fijas).map(([c, t]) => {
+  const d = catalogo?.find(([, al]) => al.includes(norm(t)));
+  return d ? [d[0], c, d[2]] : [t, c, true];
+});
+const colPendientes = (f, c) => new Set(c ? txt(f[c - 1]).split(/[;|]/).map(norm).filter(Boolean) : []);
+// «Estado» y el registro (Creado/Archivado/Reactivado el/por) los escribe la exportación: no son documentos y el importador no los usa,
+// salvo que una fila con Estado = «Archivado» no se importa (queda archivada si ya lo estaba; si estaba activa, se archiva como cualquier ausente).
+const REGISTRO = ["estado", "creado el", "creado por", "archivado el", "archivado por", "reactivado el", "reactivado por"];
+const FIJAS_EMPLEADOS = ["empresa", "apellido y nombre", "cuil", "distribuidora", "puesto", "area", "sucursal", "fecha de nacimiento", "fecha de ingreso", ...REGISTRO];
+const FIJAS_VEHICULOS = ["empresa", "dominio", "marca y modelo", "lugar de residencia", ...REGISTRO];
+const FIJAS_PROVEEDORES = ["empresa", "requisito", "documento", ...REGISTRO];
+const archivada = (f, c) => !!c && norm(f[c - 1]).startsWith("archiv");
 
 /** Lee un libro Excel (ArrayBuffer). Devuelve {empresa, filas, avisos}. */
 export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
@@ -93,18 +113,19 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
 
   let h = hoja("empleado", EMPLEADOS);
   if (h) {
-    const { cab, cols } = h, docs = resolverDocs(cab, DOCS_EMPLEADOS);
-    const cAp = col(cab, "apellido"), cNo = col(cab, "nombre"), cCu = col(cab, "cuil"), cAbm = col(cab, "abm");
+    const { cab, cols } = h, cAN = col(cab, "apellido y nombre"), nuevo = !!cAN, cEmp = nuevo ? col(cab, "empresa") : null, cPen = nuevo ? col(cab, PENDIENTE) : null, cEst = nuevo ? col(cab, "estado") : null;
+    const docs = nuevo ? docsLibres(h, FIJAS_EMPLEADOS, DOCS_EMPLEADOS) : resolverDocs(cab, DOCS_EMPLEADOS);
+    const cAp = cAN || col(cab, "apellido"), cNo = nuevo ? null : col(cab, "nombre"), cCu = col(cab, "cuil"), cAbm = nuevo ? null : col(cab, "abm");
     if (!(cAp && docs.length)) avisos.push("Empleados: faltan columnas clave (Apellido / documentos).");
     else {
       const cDis = col(cab, "distribuidora"), cSuc = col(cab, "sucursal"), vistos = {};
       // Datos propios del empleado (se guardan en entidades.datos): Puesto, Área, Sucursal, Fecha de Nac., Fecha de alta (= ingreso).
       const cPue = col(cab, "puesto"), cAre = col(cab, "area"),
         cNac = col(cab, "fecha de nac.", "fecha de nac", "fecha de nacimiento", "fecha nac.", "fecha nac"),
-        cIng = col(cab, "fecha de alta", "fecha de ingreso", "fecha ingreso");
+        cIng = col(cab, ...(nuevo ? ["fecha de ingreso"] : []), "fecha de alta", "fecha de ingreso", "fecha ingreso");
       h.filas.forEach((f, i) => {
         const n = i + 2, ap = txt(f[cAp - 1]);
-        if (!ap) return;
+        if (!ap || archivada(f, cEst)) return;
         if (cAbm && txt(f[cAbm - 1]).toLowerCase() !== "alta") return; // bajas no se auditan
         let cuil = cCu ? f[cCu - 1] : null;
         cuil = typeof cuil === "number" ? String(Math.trunc(cuil)) : txt(cuil);
@@ -119,30 +140,31 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
           puesto: cPue ? txt(f[cPue - 1]) : "", area: cAre ? txt(f[cAre - 1]) : "", sucursal: cSuc ? txt(f[cSuc - 1]) : "",
           fecha_nacimiento: fecha(cNac, "la fecha de nacimiento"), fecha_ingreso: fecha(cIng, "la fecha de alta"),
         }).filter(([, v]) => v));
-        const base = { empresa, categoria: EMPLEADOS, subgrupo: cDis ? txt(f[cDis - 1]) : "", datos,
+        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, categoria: EMPLEADOS, subgrupo: cDis ? txt(f[cDis - 1]) : "", datos,
           entidad: `${ap} ${cNo ? txt(f[cNo - 1]) : ""}`.trim(), id: cuil };
-        filas.push(...items(f, docs, cols, base));
+        filas.push(...items(f, docs, cols, base, nuevo ? colPendientes(f, cPen) : null));
       });
     }
   }
 
   h = hoja("vehiculo", VEHICULOS);
   if (h) {
-    const { cab, cols } = h, docs = resolverDocs(cab, DOCS_VEHICULOS), cDom = col(cab, "dominio");
+    const { cab, cols } = h, cMM = col(cab, "marca y modelo"), nuevo = !!cMM, cEmp = nuevo ? col(cab, "empresa") : null, cPen = nuevo ? col(cab, PENDIENTE) : null, cEst = nuevo ? col(cab, "estado") : null;
+    const docs = nuevo ? docsLibres(h, FIJAS_VEHICULOS, DOCS_VEHICULOS) : resolverDocs(cab, DOCS_VEHICULOS), cDom = col(cab, "dominio");
     if (!(cDom && docs.length)) avisos.push("Vehículos: faltan columnas clave (Dominio / documentos).");
     else {
-      const cAlta = col(cab, "alta sicop"), cMa = col(cab, "marca"), cMo = col(cab, "modelo");
-      const cLug = col(cab, "lugar donde reside", "sucursal"), vistos = {};
+      const cAlta = nuevo ? null : col(cab, "alta sicop"), cMa = nuevo ? cMM : col(cab, "marca"), cMo = nuevo ? null : col(cab, "modelo");
+      const cLug = col(cab, "lugar de residencia", "lugar donde reside", "sucursal"), vistos = {};
       h.filas.forEach((f, i) => {
         const n = i + 2, dom = txt(f[cDom - 1]).toUpperCase().replace(/ /g, "");
-        if (!dom) return;
+        if (!dom || archivada(f, cEst)) return;
         if (cAlta && txt(f[cAlta - 1]).toUpperCase() === "NO") return;
         if (!DOMINIO_RE.test(dom)) avisos.push(`Vehículos fila ${n}: dominio con formato inusual ('${dom}').`);
         if (vistos[dom]) avisos.push(`Vehículos fila ${n}: dominio duplicado con fila ${vistos[dom]}.`);
         vistos[dom] = n;
-        const base = { empresa, categoria: VEHICULOS, subgrupo: cLug ? txt(f[cLug - 1]) : "",
+        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, categoria: VEHICULOS, subgrupo: cLug ? txt(f[cLug - 1]) : "",
           entidad: `${cMa ? txt(f[cMa - 1]) : ""} ${cMo ? txt(f[cMo - 1]) : ""}`.trim(), id: dom };
-        filas.push(...items(f, docs, cols, base));
+        filas.push(...items(f, docs, cols, base, nuevo ? colPendientes(f, cPen) : null));
       });
     }
   }
@@ -150,15 +172,20 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
   // Proveedores: un documento por fila; una o más columnas de fecha entre 'Documentos' y 'Frecuencia'.
   h = hoja("proveedor", PROVEEDORES);
   if (h) {
-    const { cab, cabOrig, cols } = h, cReq = col(cab, "requisito"), cDoc = col(cab, "documentos"), cFrec = col(cab, "frecuencia");
-    if (!(cDoc && cFrec && cFrec - cDoc > 1)) avisos.push("Proveedores: no se detectaron columnas 'Documentos' / fecha / 'Frecuencia'.");
+    const { cab, cabOrig, cols } = h, cReq = col(cab, "requisito"), cFrec = col(cab, "frecuencia");
+    const nuevo = !col(cab, "documentos") && !!col(cab, "documento"), cDoc = nuevo ? col(cab, "documento") : col(cab, "documentos");
+    const cEmp = nuevo ? col(cab, "empresa") : null, cPen = nuevo ? col(cab, PENDIENTE) : null, cEst = nuevo ? col(cab, "estado") : null;
+    if (!(nuevo ? cDoc && columnasLibres(h, FIJAS_PROVEEDORES).length : cDoc && cFrec && cFrec - cDoc > 1))
+      avisos.push(nuevo ? "Proveedores: no se detectaron columnas de fecha de vencimiento." : "Proveedores: no se detectaron columnas 'Documentos' / fecha / 'Frecuencia'.");
     else {
-      const fechas = Object.values(cab).filter((c) => c > cDoc && c < cFrec);
+      const nombreVto = (t) => /^vencimiento\b/i.test(t) ? t : `Vencimiento ${t}`;
+      const fechas = nuevo ? columnasLibres(h, FIJAS_PROVEEDORES).map(([c, t]) => [nombreVto(t), c, true])
+        : Object.values(cab).filter((c) => c > cDoc && c < cFrec).map((c) => [`Vencimiento ${cabOrig[c]}`, c, true]);
       h.filas.forEach((f) => {
         const doc = txt(f[cDoc - 1]);
-        if (!doc) return;
-        const base = { empresa, categoria: PROVEEDORES, subgrupo: cReq ? txt(f[cReq - 1]) : "", entidad: doc, id: "" };
-        filas.push(...items(f, fechas.map((c) => [`Vencimiento ${cabOrig[c]}`, c, true]), cols, base));
+        if (!doc || archivada(f, cEst)) return;
+        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, categoria: PROVEEDORES, subgrupo: cReq ? txt(f[cReq - 1]) : "", entidad: doc, id: "" };
+        filas.push(...items(f, fechas, cols, base, nuevo ? colPendientes(f, cPen) : null));
       });
     }
   }
