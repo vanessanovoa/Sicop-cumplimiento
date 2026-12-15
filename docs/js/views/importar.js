@@ -5,7 +5,8 @@ import { st, orgsActivas, orgNombre, orgEtiqueta, orgPorId, tipoOrg, hayDatos } 
 import { puede } from "../permisos.js";
 import { descargarCopia, descargarPlantilla } from "../exportar.js";
 import { filasAEntidades, diffImportacion, TIPOS } from "../modelo.js";
-import { confirmar, modal, valor } from "../ui/modal.js";
+import { confirmar } from "../ui/modal.js";
+import { pedirOrg } from "./admin.js";
 
 const archivos = [];                       // estado que sobrevive a los re-renders
 let seq = 0, worker, esperando = new Map();
@@ -144,9 +145,8 @@ function cardArchivo(a) {
 }
 
 async function crearOrgDesde(a, redo) {
-  const sug = a.empresa;
-  const ok = await modal({ titulo: "Crear organización", aceptar: "Crear", html: `<label class="campo">Nombre<input type="text" name="nombre" value="${esc(sug)}" autofocus></label>`,
-    validar: async (dlg) => { const n = valor(dlg, "nombre"); if (!n) throw new Error("Ingresá un nombre."); const o = await st.backend.crearOrg(n); a.orgId = o.id; } });
+  // Mismo diálogo que en Organizaciones: nombre, tipo (empresa/persona) y, si es subcontratista, de qué empresa.
+  const ok = await pedirOrg("Crear organización", { nombre: a.empresa }, async (d) => { const o = await st.backend.crearOrg(d.nombre, { tipo: d.tipo, contratista_id: d.contratista_id }); a.orgId = o.id; });
   if (ok) { await st.recargar(); redo(); }
 }
 

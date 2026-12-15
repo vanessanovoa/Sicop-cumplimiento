@@ -34,8 +34,8 @@ export function renderOrganizaciones(cont) {
   });
 }
 /** Diálogo de alta/edición: nombre, tipo (empresa/persona) y empresa principal (si es subcontratista). `accion({nombre, tipo, contratista_id})`. */
-function pedirOrg(titulo, o, accion) {
-  const tieneSubs = o && subsDe(o.id).length > 0;
+export function pedirOrg(titulo, o, accion) {   // `o` puede ser una organización existente o solo {nombre} (alta)
+  const tieneSubs = !!o?.id && subsDe(o.id).length > 0;
   const candidatas = st.datos.orgs.filter((x) => !x.contratista_id && x.id !== o?.id);
   return modal({ titulo, aceptar: "Guardar", html: `<label class="campo">Nombre<input type="text" name="nombre" value="${esc(o?.nombre ?? "")}" autofocus></label>
     <label class="campo">Tipo<select name="tipo">${Object.entries(TIPOS_ORG).map(([k, l]) => `<option value="${k}"${tipoOrg(o) === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>

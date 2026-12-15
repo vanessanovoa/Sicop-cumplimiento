@@ -15,7 +15,7 @@ Object.assign(globalThis, { window: w, document: w.document, localStorage: w.loc
 const { st, aplicarDatos } = await import("../docs/js/estado.js");
 const { crearBackendMemoria } = await import("../docs/js/backend/memoria.js");
 const { renderEntidades, abrirFicha } = await import("../docs/js/views/entidades.js");
-const { renderOrganizaciones, renderUsuarios, renderAjustes } = await import("../docs/js/views/admin.js");
+const { pedirOrg, renderOrganizaciones, renderUsuarios, renderAjustes } = await import("../docs/js/views/admin.js");
 const { cerrarDrawer } = await import("../docs/js/ui/drawer.js");
 const { renderImportar, procesar } = await import("../docs/js/views/importar.js");
 
@@ -201,6 +201,19 @@ test("organizaciones: subcontratistas (empresa o persona) vinculados a una empre
   await assert.rejects(be.actualizarOrg(t.id, { contratista_id: t.id }), /sí misma/);
   // quitar el vínculo
   await be.actualizarOrg(j.id, { contratista_id: null }); assert.equal(j.contratista_id, null);
+  document.querySelectorAll("dialog").forEach((d) => d.remove());
+});
+
+test("crear organización desde Importar: el mismo diálogo trae tipo y «Subcontratista de»", async () => {
+  const { be } = await montar("admin");
+  let datos;
+  pedirOrg("Crear organización", { nombre: "Archivo SA" }, async (d) => { datos = d; });
+  await espera();
+  assert.equal(q("dialog [name=nombre]").value, "Archivo SA", "propone el nombre del archivo");
+  assert.ok(q("dialog [name=tipo]") && q("dialog [name=contratista]"));
+  assert.ok([...document.querySelectorAll("dialog [name=contratista] option")].some((o) => o.value === "o1"), "ofrece las empresas existentes");
+  poner(q("dialog [name=tipo]"), "persona"); poner(q("dialog [name=contratista]"), "o1"); await okModal();
+  assert.deepEqual(datos, { nombre: "Archivo SA", tipo: "persona", contratista_id: "o1" });
   document.querySelectorAll("dialog").forEach((d) => d.remove());
 });
 
