@@ -79,8 +79,12 @@ export async function altaOrganizacion(d) {
   if (d.como_empleado) {
     const documentos = st.datos.tipos.filter((x) => x.categoria === TIPOS.empleado.categoria && x.requerido)
       .map((x) => ({ nombre: x.nombre, requerido: true, vencimiento: null, presentado: false, no_aplica: false, obs: "" }));
-    await st.backend.guardarEntidad({ id: null, org_id: o.id, esperada: null,
-      ent: { tipo: "empleado", etiqueta: d.nombre, identificador: claveEntidad("empleado", "", d.nombre, ""), subgrupo: "", datos: {}, documentos } });
+    try {
+      await st.backend.guardarEntidad({ id: null, org_id: o.id, esperada: null,
+        ent: { tipo: "empleado", etiqueta: d.nombre, identificador: claveEntidad("empleado", "", d.nombre, ""), subgrupo: "", datos: {}, documentos } });
+    } catch (e) {   // la organización ya existe: no se pierde; se avisa para cargar el empleado a mano
+      toast(`«${d.nombre}» se creó, pero no se pudo cargar como empleado: ${e.message}. Cargala en Empleados.`, "error");
+    }
   }
   return o;
 }

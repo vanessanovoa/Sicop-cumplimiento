@@ -15,6 +15,7 @@ Object.assign(globalThis, { window: w, document: w.document, localStorage: w.loc
 const { st, aplicarDatos } = await import("../docs/js/estado.js");
 const { crearBackendMemoria } = await import("../docs/js/backend/memoria.js");
 const { renderImportar, procesar } = await import("../docs/js/views/importar.js");
+const { renderOrganizaciones } = await import("../docs/js/views/admin.js");
 const { leerExcel, VERSION_LECTOR } = await import("../docs/js/loader.js");
 
 const q = (s, r = document) => r.querySelector(s);
@@ -81,4 +82,64 @@ test("el Excel real de SIGNA (si está en la carpeta) muestra sus tarjetas", { s
   const botones = [...cont.querySelectorAll("[data-crear]")].map((b) => b.textContent.trim());
   console.log("BOTONES:", JSON.stringify(botones)); console.log("TEXTO:", cont.textContent.replace(/\s+/g, " ").slice(0, 700));
   assert.equal(botones.length, 4);
+});
+
+const SICOP3 = libro({ Proveedores: [["CARPETA SICOP", "Documentos", "", "", "DESA", "FRECUENCIA"],
+  ["EDIFICIO", "AVISO", "", "", "4/1/2027", "semanal"], ["", "", "", "", "", ""],
+  ["PEREZ JUAN", "", "", "", "", ""], ["FORMULARIOS", "PLIEGO", "", "", "23/9/2050", "unic vez"], ["EDIFICIO", "ATS", "", "", "10/5/2027", "semestral"],
+  ["GOMEZ ANA", "", "", "", "", ""], ["FORMULARIOS", "PLIEGO", "", "", "4/8/2050", "unic vez"],
+  ["LOPEZ LUIS", "", "", "", "", ""], ["FORMULARIOS", "PLIEGO", "", "", "1/2/2050", "unic vez"]] });
+
+test("de punta a punta: crear la empresa y las 3 personas, importar cada tarjeta y que queden las 4 organizaciones con sus datos", async () => {
+  const { be, cont } = await montar([]);
+  renderImportar(cont);
+  while (cont.querySelector("[data-quitar]")) { cont.querySelector("[data-quitar]").click(); }   // tarjetas de las pruebas anteriores
+  await procesar([archivo("SIGNA S.A.xlsx", SICOP3)], () => renderImportar(cont));
+  assert.equal(cont.querySelectorAll(".imp-card").length, 4);
+  for (let i = 0; i < 4; i++) {                                   // «Crear» en cada tarjeta que todavía no tiene organización
+    const boton = cont.querySelector("[data-crear]"); assert.ok(boton, `falta el botón en la tarjeta ${i + 1}`);
+    boton.click(); await espera(); submit(q("dialog form")); await espera(40);
+    document.body.querySelectorAll("dialog").forEach((n) => n.remove());
+  }
+  assert.deepEqual(be._bd.orgs.map((o) => o.nombre).sort(), ["GOMEZ ANA", "LOPEZ LUIS", "PEREZ JUAN", "SIGNA S.A"]);
+  const signa = be._bd.orgs.find((o) => o.nombre === "SIGNA S.A");
+  assert.deepEqual(be._bd.orgs.filter((o) => o.contratista_id === signa.id).map((o) => o.nombre).sort(), ["GOMEZ ANA", "LOPEZ LUIS", "PEREZ JUAN"]);
+  for (let i = 0; i < 4; i++) {                                   // «Importar en …» en cada tarjeta
+    const boton = cont.querySelector("[data-importar]"); assert.ok(boton, `falta importar ${i + 1}`);
+    boton.click(); await espera(); submit(q("dialog form")); await espera(40);
+    document.body.querySelectorAll("dialog").forEach((n) => n.remove());
+  }
+  const de = (n) => be._bd.entidades.filter((e) => e.org_id === be._bd.orgs.find((o) => o.nombre === n).id && !e.archivada_en);
+  assert.equal(de("SIGNA S.A").length, 1); assert.equal(de("PEREZ JUAN").filter((e) => e.tipo === "proveedor").length, 2);
+  assert.equal(de("GOMEZ ANA").filter((e) => e.tipo === "proveedor").length, 1); assert.equal(de("LOPEZ LUIS").filter((e) => e.tipo === "proveedor").length, 1);
+  for (const n of ["PEREZ JUAN", "GOMEZ ANA", "LOPEZ LUIS"]) assert.equal(de(n).filter((e) => e.tipo === "empleado").length, 1, `${n} queda como empleado de su organización`);
+  // la pantalla Organizaciones y los filtros muestran las 4
+  const lista = document.createElement("div"); document.body.append(lista); renderOrganizaciones(lista);
+  const filas = [...lista.querySelectorAll("tr[data-id]")].map((tr) => tr.children[0].textContent.replace(/\s+/g, " ").trim());
+  assert.deepEqual(filas, ["SIGNA S.A", "↳ GOMEZ ANA", "↳ LOPEZ LUIS", "↳ PEREZ JUAN"]);
+  assert.deepEqual([...st.f.empresas].sort(), ["GOMEZ ANA", "LOPEZ LUIS", "PEREZ JUAN", "SIGNA S.A"], "el filtro de organizaciones las incluye");
+});
+
+test("filtro de organizaciones: una organización que se desactiva y se vuelve a activar vuelve a estar seleccionada", async () => {
+  const { be } = await montar([{ id: "a", nombre: "UNO", activa: true }, { id: "b", nombre: "DOS", activa: true }]);
+  assert.deepEqual([...st.f.empresas].sort(), ["DOS", "UNO"]);
+  await be.actualizarOrg("b", { activa: false }); await st.recargar();
+  assert.deepEqual([...st.f.empresas], ["UNO"]);
+  await be.actualizarOrg("b", { activa: true }); await st.recargar();
+  assert.deepEqual([...st.f.empresas].sort(), ["DOS", "UNO"], "DOS vuelve a aparecer");
+  await be.crearOrg("TRES"); await st.recargar();
+  assert.ok(st.f.empresas.has("TRES"), "una organización nueva se incluye");
+});
+
+test("si falla cargar a la persona como empleado, la organización igual queda creada y vinculada, y se avisa con el motivo", async () => {
+  const { be, cont } = await montar([{ id: "p", nombre: "SIGNA S.A", activa: true }]);
+  be.guardarEntidad = async () => { throw new Error("motivo de prueba"); };
+  renderImportar(cont);
+  while (cont.querySelector("[data-quitar]")) cont.querySelector("[data-quitar]").click();
+  await procesar([archivo("SIGNA S.A.xlsx", SICOP)], () => renderImportar(cont));
+  cont.querySelector("[data-crear]").click(); await espera(); submit(q("dialog form")); await espera(40);
+  assert.ok(be._bd.orgs.some((o) => o.nombre === "PEREZ JUAN"), "la organización se creó");
+  assert.ok([...document.querySelectorAll("#toasts .toast")].some((t) => /PEREZ JUAN.*no se pudo cargar como empleado: motivo de prueba/.test(t.textContent)), "avisa el motivo");
+  assert.equal(cont.querySelector("[data-crear]"), null, "la tarjeta quedó enlazada a la organización creada");
+  document.body.querySelectorAll("dialog").forEach((n) => n.remove());
 });

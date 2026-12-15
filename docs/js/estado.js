@@ -37,6 +37,7 @@ export const corte = () => {
 export function aplicarDatos(d) {
   st.datos = d; st.version++;
   const nombres = new Set(orgsActivas().map((o) => o.nombre));
+  for (const n of [...seIniciaron]) if (!nombres.has(n)) seIniciaron.delete(n);   // si una organización desaparece (se desactiva) y vuelve, se vuelve a seleccionar
   st.f.empresas = new Set([...st.f.empresas].filter((e) => nombres.has(e)));
   for (const n of nombres) if (!st.f.empresas.size || !seIniciaron.has(n)) st.f.empresas.add(n), seIniciaron.add(n);
 }
