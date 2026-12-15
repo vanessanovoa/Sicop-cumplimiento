@@ -442,3 +442,6 @@ drop trigger if exists organizaciones_vinculo on public.organizaciones;
 create trigger organizaciones_vinculo before insert or update on public.organizaciones
   for each row execute function public.trg_organizaciones_vinculo();
 
+-- Que la API de Supabase (PostgREST) vea enseguida las columnas nuevas (si no, falla con «Could not find the 'contratista_id' column … in the schema cache»).
+notify pgrst, 'reload schema';
+
