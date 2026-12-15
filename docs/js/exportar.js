@@ -44,8 +44,10 @@ const REGISTRO = [
  */
 export function construirHojas(entidades, tipos, nombreOrg, nombreUsuario = () => "", conRegistro = true, infoOrg = () => ({ tipo: "", principal: "" })) {
   return HOJAS.map((h) => {
+    // Orden: cada empresa principal seguida de sus subcontratistas; dentro de cada organización, activos antes que archivados.
+    const raiz = (x) => infoOrg(x.e.org_id).principal || x.org, esSub = (x) => infoOrg(x.e.org_id).principal ? 1 : 0;
     const ents = entidades.filter((e) => e.tipo === h.tipo).map((e) => ({ e, org: nombreOrg(e.org_id) }))
-      .sort((a, b) => a.org.localeCompare(b.org) || (a.e.archivada_en ? 1 : 0) - (b.e.archivada_en ? 1 : 0) || a.e.etiqueta.localeCompare(b.e.etiqueta));
+      .sort((a, b) => raiz(a).localeCompare(raiz(b)) || esSub(a) - esSub(b) || a.org.localeCompare(b.org) || (a.e.archivada_en ? 1 : 0) - (b.e.archivada_en ? 1 : 0) || a.e.etiqueta.localeCompare(b.e.etiqueta));
     const reg = conRegistro ? REGISTRO : [];
     const catalogo = tipos.filter((t) => t.categoria === h.categoria).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0)).map((t) => t.nombre);
     const extras = [...new Set(ents.flatMap(({ e }) => (e.documentos || []).map((d) => d.nombre)))].filter((n) => !catalogo.includes(n)).sort();
@@ -102,10 +104,13 @@ function bajar(XLSX, hojas, nombre) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-/** Genera el Excel y lo descarga. `orgId` vacío = todas las empresas. Devuelve cuántos registros incluyó. */
-export async function descargarCopia(entidades, tipos, nombreOrg, orgId = "", nombreUsuario = () => "", infoOrg) {
+/**
+ * Genera el Excel y lo descarga. `orgId` vacío = todas las empresas; con una empresa se incluyen también sus subcontratistas
+ * (`subIds` = ids de esas organizaciones), cada uno con su nombre en «Empresa» y su vínculo. Devuelve cuántos registros incluyó.
+ */
+export async function descargarCopia(entidades, tipos, nombreOrg, orgId = "", nombreUsuario = () => "", infoOrg, subIds = []) {
   const XLSX = await cargarXLSX();
-  const hojas = construirHojas(orgId ? entidades.filter((e) => e.org_id === orgId) : entidades, tipos, nombreOrg, nombreUsuario, true, infoOrg);
+  const hojas = construirHojas(orgId ? entidades.filter((e) => e.org_id === orgId || subIds.includes(e.org_id)) : entidades, tipos, nombreOrg, nombreUsuario, true, infoOrg);
   bajar(XLSX, hojas, nombreCopia(new Date(), orgId ? nombreOrg(orgId) : ""));
   return hojas.reduce((n, h) => n + h.filas.length - 1, 0);
 }

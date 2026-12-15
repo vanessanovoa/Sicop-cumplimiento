@@ -2,6 +2,7 @@
 import { esc, ico, toast, conBoton, fmtFechaHora, fmtISO } from "../util.js";
 import { st, orgPorId, subsDe, tipoOrg, TIPOS_ORG } from "../estado.js";
 import { ROLES } from "../permisos.js";
+import { TIPOS, claveEntidad } from "../modelo.js";
 import { EMAIL_RE, errorClave, generarClave } from "../validadores.js";
 import { hoyUTC } from "../rules.js";
 import { modal, confirmar, valor } from "../ui/modal.js";
@@ -26,28 +27,62 @@ export function renderOrganizaciones(cont) {
       <td class="acc"><button class="btn sm" data-renombrar>${ico("pencil", "sm")}Editar</button> <button class="btn sm" data-toggle>${o.activa ? "Desactivar" : "Activar"}</button></td></tr>`).join("")
       || '<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">Todavía no hay organizaciones. Creá la primera.</td></tr>'}</tbody></table></div>
     <p class="muted nota">Una organización inactiva deja de mostrarse en el panel, los reportes y las listas; sus datos se conservan. Los subcontratistas se controlan como organizaciones separadas; el vínculo solo deja constancia de la unión.</p></div>`;
-  cont.querySelector("#o-nueva").onclick = async () => { if (await pedirOrg("Nueva organización", null, (d) => st.backend.crearOrg(d.nombre, { tipo: d.tipo, contratista_id: d.contratista_id }))) { await st.recargar(); toast("Organización creada"); } };
+  cont.querySelector("#o-nueva").onclick = async () => { if (await pedirOrg("Nueva organización", null, altaOrganizacion)) { await st.recargar(); toast("Organización creada"); } };
   cont.querySelectorAll("tr[data-id]").forEach((tr) => {
     const o = st.datos.orgs.find((x) => x.id === tr.dataset.id);
     tr.querySelector("[data-renombrar]").onclick = async () => { if (await pedirOrg("Editar organización", o, (d) => st.backend.actualizarOrg(o.id, d))) { await st.recargar(); toast("Guardado"); } };
     tr.querySelector("[data-toggle]").onclick = (e) => conBoton(e.currentTarget, async () => { await st.backend.actualizarOrg(o.id, { activa: !o.activa }); await st.recargar(); toast(o.activa ? "Organización desactivada" : "Organización activada"); });
   });
 }
-/** Diálogo de alta/edición: nombre, tipo (empresa/persona) y empresa principal (si es subcontratista). `accion({nombre, tipo, contratista_id})`. */
-export function pedirOrg(titulo, o, accion) {   // `o` puede ser una organización existente o solo {nombre} (alta)
-  const tieneSubs = !!o?.id && subsDe(o.id).length > 0;
+/**
+ * Diálogo de alta/edición de una organización. Siempre pregunta si es subcontratista de otra empresa y, si es una persona
+ * (p. ej. un monotributista), ofrece cargarla también como empleado de su propia organización.
+ * `o` puede ser una organización existente o solo {nombre, tipo, contratista_id} (alta). Entrega `accion({nombre, tipo, contratista_id, como_empleado})`.
+ */
+export function pedirOrg(titulo, o, accion) {
+  const nueva = !o?.id, tieneSubs = !nueva && subsDe(o.id).length > 0;
   const candidatas = st.datos.orgs.filter((x) => !x.contratista_id && x.id !== o?.id);
+  const esSub = !!o?.contratista_id;
   return modal({ titulo, aceptar: "Guardar", html: `<label class="campo">Nombre<input type="text" name="nombre" value="${esc(o?.nombre ?? "")}" autofocus></label>
-    <label class="campo">Tipo<select name="tipo">${Object.entries(TIPOS_ORG).map(([k, l]) => `<option value="${k}"${tipoOrg(o) === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
-    <label class="campo">Subcontratista de<select name="contratista"${tieneSubs ? " disabled" : ""}><option value="">— Ninguna (organización independiente o empresa principal) —</option>
-      ${candidatas.map((x) => `<option value="${x.id}"${o?.contratista_id === x.id ? " selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>
-      <small class="muted">${tieneSubs ? "Tiene subcontratistas, así que no puede ser subcontratista de otra (solo un nivel)." : "Se controla por separado, pero queda vinculada a esa empresa en las listas e informes."}</small></label>`,
+    <label class="campo">Tipo<select name="tipo">${Object.entries(TIPOS_ORG).map(([k, l]) => `<option value="${k}"${tipoOrg(o) === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+      <small class="muted">Persona = alguien que trabaja por su cuenta (p. ej. monotributista); el nombre de la organización es el de la persona.</small></label>
+    <label class="campo">¿Es subcontratista de otra empresa?<select name="essub"${tieneSubs || !candidatas.length ? " disabled" : ""}><option value="no">No</option><option value="si"${esSub ? " selected" : ""}>Sí, es subcontratista de otra empresa</option></select>
+      <small class="muted">${tieneSubs ? "Tiene subcontratistas, así que no puede ser subcontratista de otra (solo un nivel)." : !candidatas.length ? "Todavía no hay otra empresa a la que vincularla." : "Se controla por separado, pero queda vinculada a la empresa principal en listas e informes."}</small></label>
+    <label class="campo" data-sub${esSub ? "" : " hidden"}>Empresa principal<select name="contratista"><option value="">Elegí la empresa…</option>${candidatas.map((x) => `<option value="${x.id}"${o?.contratista_id === x.id ? " selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select></label>
+    ${nueva ? `<label class="check-item" data-emp hidden><input type="checkbox" name="como_empleado" checked> Cargar también a la persona como empleado de esta organización (con los requisitos de empleado)</label>` : ""}`,
+    onMount: (dlg) => {
+      const q = (n) => dlg.querySelector(`[name="${n}"]`), sync = () => {
+        dlg.querySelector("[data-sub]").hidden = q("essub").value !== "si";
+        const emp = dlg.querySelector("[data-emp]"); if (emp) emp.hidden = q("tipo").value !== "persona";
+      };
+      q("essub").addEventListener("change", sync); q("tipo").addEventListener("change", sync); sync();
+    },
     validar: async (dlg) => {
       const nombre = valor(dlg, "nombre"); if (!nombre) throw new Error("Ingresá un nombre.");
       const d = { nombre, tipo: valor(dlg, "tipo") || "empresa" };
-      if (!tieneSubs) d.contratista_id = valor(dlg, "contratista") || null;
+      if (!tieneSubs) {
+        const sub = valor(dlg, "essub") === "si";
+        d.contratista_id = sub ? valor(dlg, "contratista") || null : null;
+        if (sub && !d.contratista_id) throw new Error("Elegí la empresa principal de la que es subcontratista (o respondé «No»).");
+      }
+      if (nueva) d.como_empleado = d.tipo === "persona" && !!dlg.querySelector('[name="como_empleado"]')?.checked;
       await accion(d);
     } });
+}
+
+/**
+ * Alta de una organización: la crea con su tipo y vínculo y, si es una persona, la carga también como empleado de sí misma
+ * (mismo nombre, con los requisitos de empleado vacíos para que se completen). Devuelve la organización creada.
+ */
+export async function altaOrganizacion(d) {
+  const o = await st.backend.crearOrg(d.nombre, { tipo: d.tipo, contratista_id: d.contratista_id });
+  if (d.como_empleado) {
+    const documentos = st.datos.tipos.filter((x) => x.categoria === TIPOS.empleado.categoria && x.requerido)
+      .map((x) => ({ nombre: x.nombre, requerido: true, vencimiento: null, presentado: false, no_aplica: false, obs: "" }));
+    await st.backend.guardarEntidad({ id: null, org_id: o.id, esperada: null,
+      ent: { tipo: "empleado", etiqueta: d.nombre, identificador: claveEntidad("empleado", "", d.nombre, ""), subgrupo: "", datos: {}, documentos } });
+  }
+  return o;
 }
 
 // ---------- Usuarios ----------

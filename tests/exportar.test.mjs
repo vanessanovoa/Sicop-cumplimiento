@@ -39,8 +39,8 @@ test("empleados: columnas, una fecha por documento, «NA» donde no hay fecha, p
   assert.deepEqual(cab.slice(0, 9), ["Empresa", "Apellido y nombre", "CUIL", "Distribuidora", "Puesto", "Área", "Sucursal", "Fecha de nacimiento", "Fecha de ingreso"]);
   assert.deepEqual(cab.slice(9), ["Apto médico", "DNI", "Licencia de conducir", "Capacitación", "Entrega EPP", "Baja ARCA", "Curso extra", "Liquidación final", "Pendiente de aprobación",
     "Tipo de organización", "Subcontratista de", "Estado", "Creado el", "Creado por", "Archivado el", "Archivado por", "Reactivado el", "Reactivado por"], "los requisitos agregados a mano tienen su columna");
-  assert.deepEqual(filas.map((f) => f[1]), ["Activo Zoe", "Archivado Juan", "Gómez Luis", "Pérez Ana"]);   // por empresa; activos antes que archivados
-  const ana = filas[3];
+  assert.deepEqual(filas.map((f) => f[1]), ["Gómez Luis", "Pérez Ana", "Activo Zoe", "Archivado Juan"]);   // CMAS y, a continuación, su subcontratista ARCOR; activos antes que archivados
+  const ana = filas[1];
   assert.deepEqual(ana.slice(0, 7), ["CMAS", "Pérez Ana", "20111111112", "Dist Norte", "Chofer", "Logística", "Rosario"]);
   assert.deepEqual([ana[7], ana[8]], [{ t: "n", v: serial("1990-05-17"), z: "dd/mm/yyyy" }, { t: "n", v: serial("2020-03-02"), z: "dd/mm/yyyy" }]);
   assert.equal(ana[9].v, serial("2031-12-31"), "Apto médico");
@@ -49,7 +49,7 @@ test("empleados: columnas, una fecha por documento, «NA» donde no hay fecha, p
   assert.equal(ana[12], "NA", "sin documento = NA");
   assert.equal(ana[15].v, serial("2030-06-30"), "documento fuera del catálogo = columna extra");
   assert.equal(ana[17], "Apto médico", "pendiente de aprobación");
-  assert.equal(filas[2][2], "", "el identificador interno de un empleado sin CUIL no se exporta");
+  assert.equal(filas[0][2], "", "el identificador interno de un empleado sin CUIL no se exporta");
 });
 
 test("registro: estado, quién y cuándo creó, archivó y reactivó", () => {
@@ -95,8 +95,8 @@ test("el .xlsx se arma, se vuelve a leer y las fechas son fechas de Excel (dd/mm
   assert.deepEqual(wb.SheetNames, ["Empleados", "Vehículos", "Proveedores"]);
   const ws = wb.Sheets.Empleados;
   assert.equal(ws.A1.w, "Empresa");
-  assert.equal(ws.K5.w, "01/01/2020");                                // Pérez Ana, DNI
-  assert.equal(ws.H5.w, "17/05/1990", "fecha de nacimiento");
+  assert.equal(ws.K3.w, "01/01/2020");                                // Pérez Ana, DNI
+  assert.equal(ws.H3.w, "17/05/1990", "fecha de nacimiento");
   assert.equal(ws["!autofilter"]?.ref, ws["!ref"]);
   assert.equal(wb.Sheets["Vehículos"].E2.w, "03/03/2027");
 });

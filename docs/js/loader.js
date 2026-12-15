@@ -8,7 +8,7 @@ export const EMPLEADOS = "Empleados", PROVEEDORES = "Proveedores", VEHICULOS = "
  * (un lector viejo cargaría los empleados sin los datos nuevos y la importación pisaría lo ya cargado).
  * SUBIRLA cada vez que cambie lo que produce leerExcel, y correr `npm run build`.
  */
-export const VERSION_LECTOR = 4;
+export const VERSION_LECTOR = 5;
 
 // [nombre mostrado, encabezados normalizados aceptados, requerido]
 // Manual de seguridad, RA-4, Anexo V y Recibo de sueldo ya no son requeridos
@@ -91,6 +91,13 @@ const docsLibres = (h, fijas, catalogo) => columnasLibres(h, fijas).map(([c, t])
   const d = catalogo?.find(([, al]) => al.includes(norm(t)));
   return d ? [d[0], c, d[2]] : [t, c, true];
 });
+/** Formato de la app: «Subcontratista de» y «Tipo de organización» de la fila (vacío si no vienen). Sirven para vincular al crear la organización. */
+const vincFila = (f, cab, nuevo) => {
+  if (!nuevo) return {};
+  const cS = col(cab, "subcontratista de"), cT = col(cab, "tipo de organizacion");
+  const subDe = cS ? txt(f[cS - 1]) : "", persona = cT && norm(f[cT - 1]) === "persona";
+  return { ...(subDe ? { subDe } : {}), ...(persona ? { tipoOrg: "persona" } : {}) };
+};
 const colPendientes = (f, c) => new Set(c ? txt(f[c - 1]).split(/[;|]/).map(norm).filter(Boolean) : []);
 // «Estado» y el registro (Creado/Archivado/Reactivado el/por) los escribe la exportación: no son documentos y el importador no los usa,
 // salvo que una fila con Estado = «Archivado» no se importa (queda archivada si ya lo estaba; si estaba activa, se archiva como cualquier ausente).
@@ -140,7 +147,7 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
           puesto: cPue ? txt(f[cPue - 1]) : "", area: cAre ? txt(f[cAre - 1]) : "", sucursal: cSuc ? txt(f[cSuc - 1]) : "",
           fecha_nacimiento: fecha(cNac, "la fecha de nacimiento"), fecha_ingreso: fecha(cIng, "la fecha de alta"),
         }).filter(([, v]) => v));
-        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, categoria: EMPLEADOS, subgrupo: cDis ? txt(f[cDis - 1]) : "", datos,
+        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, ...vincFila(f, cab, nuevo), categoria: EMPLEADOS, subgrupo: cDis ? txt(f[cDis - 1]) : "", datos,
           entidad: `${ap} ${cNo ? txt(f[cNo - 1]) : ""}`.trim(), id: cuil };
         filas.push(...items(f, docs, cols, base, nuevo ? colPendientes(f, cPen) : null));
       });
@@ -162,7 +169,7 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
         if (!DOMINIO_RE.test(dom)) avisos.push(`Vehículos fila ${n}: dominio con formato inusual ('${dom}').`);
         if (vistos[dom]) avisos.push(`Vehículos fila ${n}: dominio duplicado con fila ${vistos[dom]}.`);
         vistos[dom] = n;
-        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, categoria: VEHICULOS, subgrupo: cLug ? txt(f[cLug - 1]) : "",
+        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, ...vincFila(f, cab, nuevo), categoria: VEHICULOS, subgrupo: cLug ? txt(f[cLug - 1]) : "",
           entidad: `${cMa ? txt(f[cMa - 1]) : ""} ${cMo ? txt(f[cMo - 1]) : ""}`.trim(), id: dom };
         filas.push(...items(f, docs, cols, base, nuevo ? colPendientes(f, cPen) : null));
       });
@@ -172,7 +179,7 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
   // Proveedores: un documento por fila; una o más columnas de fecha entre 'Documentos' y 'Frecuencia'.
   h = hoja("proveedor", PROVEEDORES);
   if (h) {
-    const { cab, cabOrig, cols } = h, cReq = col(cab, "requisito"), cFrec = col(cab, "frecuencia");
+    const { cab, cabOrig, cols } = h, cReq = col(cab, "requisito", "carpeta sicop"), cFrec = col(cab, "frecuencia");
     const nuevo = !col(cab, "documentos") && !!col(cab, "documento"), cDoc = nuevo ? col(cab, "documento") : col(cab, "documentos");
     const cEmp = nuevo ? col(cab, "empresa") : null, cPen = nuevo ? col(cab, PENDIENTE) : null, cEst = nuevo ? col(cab, "estado") : null;
     if (!(nuevo ? cDoc && columnasLibres(h, FIJAS_PROVEEDORES).length : cDoc && cFrec && cFrec - cDoc > 1))
@@ -181,12 +188,18 @@ export function leerExcel(XLSX, buffer, nombreArchivo, empresaForzada) {
       const nombreVto = (t) => /^vencimiento\b/i.test(t) ? t : `Vencimiento ${t}`;
       const fechas = nuevo ? columnasLibres(h, FIJAS_PROVEEDORES).map(([c, t]) => [nombreVto(t), c, true])
         : Object.values(cab).filter((c) => c > cDoc && c < cFrec).map((c) => [`Vencimiento ${cabOrig[c]}`, c, true]);
+      // Excel de SICOP: una fila con la carpeta/nombre pero SIN documento ni fechas abre el bloque de un subcontratista (una persona);
+      // las filas que siguen son sus requisitos y se cargan como organización aparte, vinculada a la empresa del archivo.
+      let bloque = null; const cuentaBloque = new Map();
       h.filas.forEach((f) => {
         const doc = txt(f[cDoc - 1]);
+        if (!doc && !nuevo && cReq && txt(f[cReq - 1]) && !fechas.some(([, c]) => txt(f[c - 1]))) { bloque = txt(f[cReq - 1]); cuentaBloque.set(bloque, 0); return; }
         if (!doc || archivada(f, cEst)) return;
-        const base = { empresa: (cEmp && txt(f[cEmp - 1])) || empresa, categoria: PROVEEDORES, subgrupo: cReq ? txt(f[cReq - 1]) : "", entidad: doc, id: "" };
+        if (bloque) cuentaBloque.set(bloque, cuentaBloque.get(bloque) + 1);
+        const base = { empresa: bloque || (cEmp && txt(f[cEmp - 1])) || empresa, ...(bloque ? { subDe: empresa, tipoOrg: "persona" } : vincFila(f, cab, nuevo)), categoria: PROVEEDORES, subgrupo: cReq ? txt(f[cReq - 1]) : "", entidad: doc, id: "" };
         filas.push(...items(f, fechas, cols, base, nuevo ? colPendientes(f, cPen) : null));
       });
+      for (const [nombre, n] of cuentaBloque) avisos.push(`Proveedores: «${nombre}» se leyó como subcontratista (persona) de ${empresa}, con ${n} requisito(s). Se importa como una organización aparte.`);
     }
   }
   if (!filas.length) avisos.push("No se extrajo ningún documento del archivo.");

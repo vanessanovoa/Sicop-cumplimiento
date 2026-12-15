@@ -186,12 +186,17 @@ test("organizaciones: subcontratistas (empresa o persona) vinculados a una empre
   const { be, cont } = await montar("admin");
   renderOrganizaciones(cont);
   q("#o-nueva", cont).click(); await espera();
-  poner(q("dialog [name=nombre]"), "Transportes SA"); poner(q("dialog [name=contratista]"), "o1"); await okModal(); await espera(20);
+  poner(q("dialog [name=nombre]"), "Transportes SA"); poner(q("dialog [name=essub]"), "si"); poner(q("dialog [name=contratista]"), "o1"); await okModal(); await espera(20);
   q("#o-nueva", cont).click(); await espera();
-  poner(q("dialog [name=nombre]"), "Juan Pérez"); poner(q("dialog [name=tipo]"), "persona"); poner(q("dialog [name=contratista]"), "o1"); await okModal(); await espera(20);
+  poner(q("dialog [name=nombre]"), "Juan Pérez"); poner(q("dialog [name=tipo]"), "persona"); poner(q("dialog [name=essub]"), "si"); poner(q("dialog [name=contratista]"), "o1"); await okModal(); await espera(20);
   const t = be._bd.orgs.find((o) => o.nombre === "Transportes SA"), j = be._bd.orgs.find((o) => o.nombre === "Juan Pérez");
   assert.equal(t.contratista_id, "o1"); assert.equal(t.tipo, "empresa");
   assert.equal(j.contratista_id, "o1"); assert.equal(j.tipo, "persona");
+  const emp = be._bd.entidades.filter((e) => e.org_id === j.id);
+  assert.equal(emp.length, 1, "la persona se carga también como empleado de su organización");
+  assert.deepEqual([emp[0].tipo, emp[0].etiqueta], ["empleado", "Juan Pérez"]);
+  assert.ok(emp[0].documentos.length >= 5 && emp[0].documentos.every((d) => !d.vencimiento), "con los requisitos de empleado sin fecha (para completar)");
+  assert.equal(be._bd.entidades.filter((e) => e.org_id === t.id).length, 0, "una empresa no recibe empleado automático");
   renderOrganizaciones(cont);
   assert.match(q("tr[data-id='o1']", cont).textContent, /Subcontratistas: Transportes SA.*Juan Pérez/s, "la principal lista a sus subcontratistas");
   assert.match(q(`tr[data-id='${t.id}']`, cont).textContent, /Subcontratista de CMAS/, "el subcontratista indica su empresa principal");
@@ -204,16 +209,22 @@ test("organizaciones: subcontratistas (empresa o persona) vinculados a una empre
   document.querySelectorAll("dialog").forEach((d) => d.remove());
 });
 
-test("crear organización desde Importar: el mismo diálogo trae tipo y «Subcontratista de»", async () => {
-  const { be } = await montar("admin");
+test("crear organización: pregunta si es subcontratista, exige la empresa principal y ofrece cargar a la persona como empleado", async () => {
+  await montar("admin");
   let datos;
   pedirOrg("Crear organización", { nombre: "Archivo SA" }, async (d) => { datos = d; });
   await espera();
   assert.equal(q("dialog [name=nombre]").value, "Archivo SA", "propone el nombre del archivo");
-  assert.ok(q("dialog [name=tipo]") && q("dialog [name=contratista]"));
-  assert.ok([...document.querySelectorAll("dialog [name=contratista] option")].some((o) => o.value === "o1"), "ofrece las empresas existentes");
-  poner(q("dialog [name=tipo]"), "persona"); poner(q("dialog [name=contratista]"), "o1"); await okModal();
-  assert.deepEqual(datos, { nombre: "Archivo SA", tipo: "persona", contratista_id: "o1" });
+  assert.equal(q("dialog [name=essub]").value, "no", "la pregunta está y por defecto es No");
+  assert.equal(q("dialog [data-sub]").hidden, true); assert.equal(q("dialog [data-emp]").hidden, true);
+  poner(q("dialog [name=essub]"), "si"); q("dialog [name=essub]").dispatchEvent(new Event("change"));
+  assert.equal(q("dialog [data-sub]").hidden, false, "aparece la empresa principal");
+  await okModal();
+  assert.match(q("dialog [data-err]").textContent, /empresa principal/, "si responde Sí debe elegir la empresa");
+  poner(q("dialog [name=tipo]"), "persona"); q("dialog [name=tipo]").dispatchEvent(new Event("change"));
+  assert.equal(q("dialog [data-emp]").hidden, false, "una persona ofrece cargarla como empleado");
+  poner(q("dialog [name=contratista]"), "o1"); await okModal();
+  assert.deepEqual(datos, { nombre: "Archivo SA", tipo: "persona", contratista_id: "o1", como_empleado: true });
   document.querySelectorAll("dialog").forEach((d) => d.remove());
 });
 
@@ -335,6 +346,29 @@ test("importar: si el navegador conserva un lector de Excel viejo, no importa y 
   } finally { delete globalThis.Worker; }
   assert.match(cont.textContent, /conservó una versión vieja del lector/);
   assert.equal(q("[data-importar]", cont), null, "no se puede importar");
+});
+
+test("exportar una empresa incluye a sus subcontratistas, con su organización y su vínculo", async () => {
+  const { be, cont } = await montar("admin", [entidad("e1"), entidad("e2", { org_id: "o2", etiqueta: "Pérez Juan", identificador: "20222222223" }), entidad("e3", { org_id: "o3", etiqueta: "Ajena Ana", identificador: "20333333334" })]);
+  be._bd.orgs.push({ id: "o2", nombre: "Juan Pérez", activa: true, tipo: "persona", contratista_id: "o1" }, { id: "o3", nombre: "OTRA SA", activa: true });
+  await st.recargar(); renderImportar(cont);
+  const exportar = async (orgId) => {
+    let blob, nombre;
+    const crear = URL.createObjectURL; URL.createObjectURL = (b) => { blob = b; return "blob:prueba"; };
+    const clic = w.HTMLAnchorElement.prototype.click; w.HTMLAnchorElement.prototype.click = function () { nombre = this.download; };
+    globalThis.XLSX = XLSX; poner(q("#exp-org", cont), orgId);
+    try { q("#exp-copia", cont).click(); await espera(60); } finally { URL.createObjectURL = crear; w.HTMLAnchorElement.prototype.click = clic; delete globalThis.XLSX; }
+    const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array" });
+    return { nombre, filas: XLSX.utils.sheet_to_json(wb.Sheets.Empleados, { header: 1, raw: false }) };
+  };
+  const cmas = await exportar("o1"), cab = cmas.filas[0];
+  assert.match(cmas.nombre, /^CMAS_\d{8}\.xlsx$/);
+  assert.deepEqual(cmas.filas.slice(1).map((f) => [f[cab.indexOf("Empresa")], f[1], f[cab.indexOf("Tipo de organización")], f[cab.indexOf("Subcontratista de")] ?? ""]),
+    [["CMAS", "Persona e1", "Empresa", ""], ["Juan Pérez", "Pérez Juan", "Persona", "CMAS"]], "la empresa y su subcontratista, sin la organización ajena");
+  const todas = await exportar("");
+  assert.equal(todas.filas.length - 1, 3, "todas las empresas: las tres");
+  const sub = await exportar("o2");
+  assert.deepEqual(sub.filas.slice(1).map((f) => f[1]), ["Pérez Juan"], "un subcontratista solo exporta lo suyo");
 });
 
 test("importar: solo el administrador ve la copia de seguridad y descarga el Excel con los datos", async () => {
